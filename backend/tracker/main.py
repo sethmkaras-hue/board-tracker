@@ -68,22 +68,23 @@ def identity(person, record=None):
 @app.post("/api/auth/login")
 def login(data: Login, request: Request, response: Response, db=Depends(database)):
     limit_login(db, request.client.host if request.client else "unknown")
-    username = data.username.lower()
-    result = authenticate(username, data.password)
+    result = authenticate(data.username, data.password)
     if not result:
         log.info("Directory login rejected")
         raise HTTPException(401, "Invalid username or password")
     if db.bind.dialect.name == "postgresql":
         lock_writes(db)
+    username = result.username
     person = db.scalar(select(Person).where(Person.username == username))
-    display_name, email = result
+    display_name, email = result.display_name, result.email
     if not person:
+        display_name = display_name or username
         person = Person(username=username, display_name=display_name, email=email)
         db.add(person)
         db.flush()
         audit(db, person, "person", person.id, "create", "directory_profile", value={"display_name": display_name, "email": email})
     else:
-        for key, value in {"display_name": display_name, "email": email or person.email}.items():
+        for key, value in {"display_name": display_name or person.display_name, "email": email or person.email}.items():
             if getattr(person, key) != value:
                 audit(db, person, "person", person.id, "update", key, getattr(person, key), value)
                 setattr(person, key, value)
