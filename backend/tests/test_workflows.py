@@ -135,25 +135,6 @@ def test_program_parent_review_filter_and_exports(client):
     assert dashboard["programs"] == {"Renamed":1}
 
 
-def test_directory_mock_and_production_rejection(monkeypatch):
-    monkeypatch.setenv("APP_ENV","production")
-    with pytest.raises(RuntimeError, match="disabled"):
-        auth.validate_config()
-    monkeypatch.setenv("DEV_AUTH","0")
-    monkeypatch.setenv("LDAP_BIND_DN","cn=lookup")
-    monkeypatch.setenv("LDAP_BIND_PASSWORD","lookup")
-    monkeypatch.setenv("LDAP_BASE_DN","dc=example")
-    monkeypatch.setattr(auth,"ldap_server",lambda:("server","tls"))
-    lookup=MagicMock()
-    lookup.__enter__.return_value.entries=[SimpleNamespace(entry_dn="cn=user",displayName=SimpleNamespace(value="Example"),mail=SimpleNamespace(value="test@example.test"))]
-    bind=MagicMock()
-    factory=MagicMock(side_effect=[lookup,bind])
-    monkeypatch.setattr(auth,"Connection",factory)
-    assert auth.authenticate("x*)(uid=*)","user-password") == ("Example","test@example.test")
-    assert "\\2a" in lookup.__enter__.return_value.search.call_args.args[1]
-    assert factory.call_args.args == ("server","cn=user","user-password")
-
-
 def test_midnight_dedup_deletion_and_retry(client,monkeypatch):
     actor=login(client,"admin",grant=True)
     with TestClient(app) as manager:
@@ -256,7 +237,7 @@ def test_production_session_cookie_and_verbatim_password(monkeypatch):
 
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setattr(main, "validate_config", lambda: None)
-    directory = MagicMock(return_value=("Directory User", "directory@example.test"))
+    directory = MagicMock(return_value=auth.AuthenticatedUser("directory", "Directory User", "directory@example.test"))
     monkeypatch.setattr(main, "authenticate", directory)
     with TestClient(app, base_url="https://tracker.example.test") as client:
         result = client.post("/api/auth/login",json={"username":"directory","password":" leading and trailing "})

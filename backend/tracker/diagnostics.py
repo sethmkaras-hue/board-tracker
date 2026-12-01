@@ -5,13 +5,12 @@ import os
 import socket
 from urllib.request import urlopen
 
-from ldap3 import Connection
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
-from .auth import ldap_server, validate_config
+from .auth import ldap_bind_mode, ldap_connection, ldap_failure_kind, validate_ldap_config
 from .db import Base, engine
 from . import models
 from .worker import smtp_connection
@@ -45,11 +44,15 @@ def check_http():
 
 
 def check_ldap():
-    validate_config()
-    server, mode = ldap_server()
-    with Connection(server, os.environ["LDAP_BIND_DN"], os.environ["LDAP_BIND_PASSWORD"],
-                    auto_bind=mode, receive_timeout=8, raise_exceptions=True):
-        pass
+    server, starttls = validate_ldap_config()
+    if ldap_bind_mode() == "direct":
+        with ldap_connection(server, starttls):
+            pass
+        print("Verified encrypted LDAP transport")
+    else:
+        with ldap_connection(server, starttls, os.environ["LDAP_BIND_DN"], os.environ["LDAP_BIND_PASSWORD"]):
+            pass
+        print("Verified encrypted LDAP service account bind")
 
 
 def check_smtp(recipient):
@@ -88,6 +91,8 @@ def main():
     except Exception as error:
         state = getattr(getattr(error, "orig", None), "sqlstate", None)
         hint = f", SQLSTATE {state}" if state else ""
+        if args.service == "ldap":
+            hint = f", {ldap_failure_kind(error)}"
         parser.exit(1, f"{args.service}: failed ({type(error).__name__}{hint})\n")
     print(f"{args.service}: OK")
 
