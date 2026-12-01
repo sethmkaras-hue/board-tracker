@@ -33,19 +33,36 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    networks: [tracker]
-    depends_on: [backend]
-    ports:
-      - "${TRACKER_HTTP_PORT:-8080}:8080"
-      - "${TRACKER_HTTPS_PORT:-8443}:8443"
     environment:
-      PUBLIC_URL: "${PUBLIC_URL:-https://localhost:8443}"
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
-      NGINX_ENVSUBST_FILTER: "^(PUBLIC_URL|NGINX_LOCAL_RESOLVERS)$"
+      NGINX_ENVSUBST_FILTER: "^NGINX_LOCAL_RESOLVERS$"
     volumes:
-      - "${TRACKER_TLS_DIR:-./deploy/tls}:/etc/nginx/tls:ro,Z"
+      - ./deploy/nginx.home.conf:/etc/nginx/templates/default.conf.template:ro,Z
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - backend
+    networks:
+      - tracker
     restart: always
 
+  db:
+    image: docker.io/library/postgres:18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [tracker]
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 networks:
   tracker:
     driver: bridge
+volumes:
+  postgres_data: {}
