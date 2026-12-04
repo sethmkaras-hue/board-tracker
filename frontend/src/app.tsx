@@ -1,9 +1,10 @@
 import { Component, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, ChevronRight, CircuitBoard, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, Search, ShieldCheck, Sun } from 'lucide-react'
+import { Activity, Bell, CalendarDays, ChevronRight, CircuitBoard, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, Search, ShieldCheck, Sun } from 'lucide-react'
 import { api, ApiError, setSession, useData, type Person, type Program } from './api'
 import { appName, appAcronym } from './branding'
 import { Button } from './components/ui/button'
+import { EngineeringSchedule } from './schedule/page'
 import { Dashboard } from './dashboard'
 import { Boards, BoardDetail, Programs, ProgramDetail } from './records'
 import { ActivityPage, Admin, Notifications } from './operations'
@@ -37,7 +38,7 @@ function SignIn({onLogin}:{onLogin:(p:Person)=>void}) {
   </form></main>
 }
 const navigation = [
-  ['Dashboard','/',LayoutDashboard], ['Boards','/boards',CircuitBoard], ['Programs','/programs',FolderKanban],
+  ['Dashboard','/',LayoutDashboard], ['Engineering Schedule','/schedule',CalendarDays], ['Boards','/boards',CircuitBoard], ['Programs','/programs',FolderKanban],
   ['Activity History','/activity',Activity], ['Notifications','/notifications',Bell], ['Administration','/admin',ShieldCheck],
 ] as const
 
@@ -79,7 +80,7 @@ function Layout({person,onLogout}:{person:Person;onLogout:()=>void}) {
           <button className="icon-button theme" title="Toggle theme" aria-label="Toggle theme" onClick={toggleTheme}>{theme==='light'?<Moon size={18}/>:<Sun size={18}/>}</button>
         </div>
         <main className="content"><Boundary key={location.pathname}><Routes>
-          <Route path="/" element={<Dashboard/>}/><Route path="/boards" element={<Boards/>}/><Route path="/boards/:id" element={<BoardDetail/>}/>
+          <Route path="/" element={<Dashboard/>}/><Route path="/schedule" element={<EngineeringSchedule/>}/><Route path="/boards" element={<Boards/>}/><Route path="/boards/:id" element={<BoardDetail/>}/>
           <Route path="/programs" element={<Programs/>}/><Route path="/programs/:id" element={<ProgramDetail/>}/>
           <Route path="/activity" element={<ActivityPage/>}/><Route path="/notifications" element={<Notifications/>}/>
           <Route path="/admin" element={person.admin?<Admin/>:<Navigate to="/" replace/>}/><Route path="*" element={<Failure message="Page not found."/>}/>

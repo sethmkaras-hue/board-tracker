@@ -109,3 +109,5 @@ The review API returns the stored `review_start_date`, the computed `effective_r
 For deployment, take a verified backup and follow the [upgrade procedure](deploy/README.md#upgrades). Rebuild the images and run `podman-compose run --rm backend alembic upgrade head` with the schema-owner role before starting the updated services. Revision `8e7b42d716fa` adds the nullable override and the assignment table. The runtime role needs access to the new table and its ID sequence when the schema owner and runtime identities differ. The migration adds no explicit dates or reviewer assignments. Downgrade stops if overrides or assignments are present.
 
 For isolated functional, accessibility, visual, and performance checks, see [BRANDEN UI testing](docs/ui-testing.md).
+
+For the cross-program schedule, workload counts, and upgrade notes, see [Engineering Schedule](docs/engineering-schedule.md).

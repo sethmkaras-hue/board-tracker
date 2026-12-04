@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { flexRender, functionalUpdate, getCoreRowModel, useReactTable, type VisibilityState } from '@tanstack/react-table'
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Download, Filter, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { api, browserTimezone, displayDate, show, useData, type Board, type Page, type Parent, type Person, type Program, type Review, type Metrics } from './api'
@@ -180,7 +180,7 @@ export function Boards() {
   </>
 }
 
-function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue,footer}:{title:string;fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode;footer?:ReactNode}) {
+function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue,footer,sectionId}:{title:string;sectionId?:string;fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode;footer?:ReactNode}) {
   const [editing,setEditing]=useState(false)
   const {people,programs}=useTracker()
   const values=selectValues(record,fields.map(f=>f.key))
@@ -199,7 +199,7 @@ function RecordSection({title,fields,record,save,readOnly=false,collapsible=fals
   const editButton=!editing&&!readOnly&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={15}/> Edit</Button>
   const content=editing?<Editor fields={fields} initial={values} onCancel={()=>setEditing(false)} onSave={async e=>{await save(e);setEditing(false)}}/>:
     <><dl>{Object.entries(values).map(([key,value])=><div className={key==='notes'||fields.find(field=>field.key===key)?.wide?'wide':''} key={key}><dt>{fields.find(field=>field.key===key)?.label||labels[key]||key}</dt><dd>{renderValue?.(key)??render(key,value)}</dd></div>)}</dl>{footer}</>
-  return <section className="panel record-section">
+  return <section className="panel record-section" id={sectionId} tabIndex={sectionId?-1:undefined}>
     {collapsible?<details className="collapsible"><summary><h2>{title}</h2><ChevronDown size={16}/></summary>
       {editButton&&<div className="collapsible-actions">{editButton}</div>}{content}
     </details>:<><div className="section-heading"><h2>{title}</h2>{editButton}</div>{content}</>}
@@ -212,6 +212,13 @@ export function BoardDetail() {
   const {person,people,toast}=useTracker()
   const fields=useFields()
   const [parent,setParent]=useState(false)
+  const {hash}=useLocation()
+  useEffect(()=>{
+    if(!board||!/^#review-\d+$/.test(hash))return
+    const target=document.getElementById(hash.slice(1))
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView({block:'start'})
+  },[board?.id,hash])
   if(error)return <Failure message={error}/>
   if(!board)return <Loading/>
   const locked=!!board.deleted_at
@@ -245,7 +252,7 @@ export function BoardDetail() {
       </div>)}</div>:!parent&&<Empty>No parent systems are linked.</Empty>}
     </section>
     <section className="panel record-section separate"><div className="section-heading"><h2>Reviews and verification</h2></div>
-      <div className="chart-grid">{reviews.map(kind=>board.reviews.find(r=>r.kind===kind)).filter((r):r is Review=>!!r).map(r=><RecordSection key={r.id} title={r.kind} fields={reviewFields(people)} record={{...r,assignments:r.assignments.map(({reviewer_id,allocation_status})=>({reviewer_id,allocation_status}))}}
+      <div className="chart-grid">{reviews.map(kind=>board.reviews.find(r=>r.kind===kind)).filter((r):r is Review=>!!r).map(r=><RecordSection key={r.id} sectionId={'review-'+r.id} title={r.kind} fields={reviewFields(people)} record={{...r,assignments:r.assignments.map(({reviewer_id,allocation_status})=>({reviewer_id,allocation_status}))}}
         renderValue={key=>reviewReadout(r,key)} readOnly={locked} save={e=>persist('/reviews/'+encodeURIComponent(r.kind),'PUT',e)}/>)}</div>
     </section>
     <Timeline boardId={board.id} version={board.updated_at}/>

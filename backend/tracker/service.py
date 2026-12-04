@@ -351,7 +351,7 @@ def safe_cell(value):
     return value
 
 
-def export(rows, headers, fmt, sheets=()):
+def export(rows, headers, fmt, sheets=(), title=None):
     stream = io.BytesIO()
     if fmt == "csv":
         output = io.StringIO()
@@ -361,7 +361,7 @@ def export(rows, headers, fmt, sheets=()):
         return output.getvalue().encode("utf-8-sig"), "text/csv"
     workbook = Workbook()
     workbook.remove(workbook.active)
-    for title, keys, records in [("Boards" if sheets else "Activity", headers, rows), *sheets]:
+    for title, keys, records in [(title or ("Boards" if sheets else "Activity"), headers, rows), *sheets]:
         worksheet = workbook.create_sheet(title)
         worksheet.append(keys)
         for cell in worksheet[1]:

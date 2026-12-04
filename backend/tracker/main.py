@@ -18,6 +18,7 @@ from starlette.datastructures import QueryParams
 from .auth import admin, authenticate, enabled, home_auth, limit_login, session, session_token_hash, user, validate_config
 from .db import database, lock_writes, now
 from .models import Audit, Board, BoardAdditionalType, Digest, DigestCycle, ParentSystem, Person, Program, Review, SavedView, SessionRecord, Setting, board_programs
+from .schedule import VIEW_PREFIX, planning_view, schedule_data, schedule_range
 from .schema import BoardCreate, BoardFields, Edit, Input, ParentFields, ProgramFields, REVIEWS, ReviewFields
 from .service import (REVIEW_PLANNING_ENTITY, apply_board, apply_review_assignments, assignment_values, audit, board_data,
                       board_list_date, board_query, columns, commit, conflict, describe, export, get, get_board, json_value, program_data,
@@ -516,20 +517,52 @@ def boards_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=
     return attachment(export(rows, keys, fmt, sheets), "boards", fmt)
 
 
+@app.get("/api/schedule")
+def engineering_schedule(request: Request, actor=Depends(user), db=Depends(database)):
+    return schedule_data(db, request.query_params, actor)
+
+
+@app.get("/api/export/schedule")
+def schedule_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=Depends(user), db=Depends(database)):
+    query = request.query_params
+    data = schedule_data(db, query, actor)
+    directory = {person.id: person.display_name for person in db.scalars(select(Person))}
+    start, end = schedule_range(query)
+    timestamp = json_value(now())
+    headers = ["board", "board_name", "programs", "board_types", "review", "status", "start_date", "meeting_date",
+               "start_mode", "board_ris", "schematic_ri", "layout_ri", "reviewers", "range_from", "range_to", "exported_at"]
+    rows = [
+        [board["identifier"], board["board_name"], [program["name"] for program in board["programs"]],
+         board["board_types"], review["kind"], review["state"], review["effective_review_start_date"], review["date"],
+         "Manual" if review["review_start_date"] else "Automatic" if review["date"] else None,
+         [directory.get(person) for person in board["board_ri_ids"]], directory.get(board["schematic_ri_id"]),
+         directory.get(board["layout_ri_id"]), [item["reviewer_name"] for item in review["assignments"]],
+         start, end, timestamp]
+        for board in data["boards"] for review in board["reviews"]
+    ]
+    return attachment(export(rows, headers, fmt, title="Engineering Schedule"), "engineering-schedule", fmt)
+
+
 class View(Input):
     name: str = Field(min_length=1, max_length=120)
     query: str = Field(max_length=6000)
 
 
 @app.get("/api/views")
-def views(actor=Depends(user), db=Depends(database)):
-    return [columns(v) for v in db.scalars(select(SavedView).where(SavedView.person_id == actor.id).order_by(SavedView.name))]
+def views(workspace: Literal["boards", "schedule"] = "boards", actor=Depends(user), db=Depends(database)):
+    planning = SavedView.query.startswith(VIEW_PREFIX, autoescape=True)
+    return [columns(v) for v in db.scalars(select(SavedView).where(
+        SavedView.person_id == actor.id, planning if workspace == "schedule" else ~planning,
+    ).order_by(SavedView.name))]
 
 
 @app.post("/api/views", status_code=201)
 def save_view(data: View, actor=Depends(user), db=Depends(database)):
-    board_query(QueryParams(data.query), actor)
-    row = SavedView(person_id=actor.id, name=data.name, query=data.query)
+    params = QueryParams(data.query)
+    query = planning_view(params, actor) if params.get("workspace") == "schedule" else data.query
+    if params.get("workspace") != "schedule":
+        board_query(params, actor)
+    row = SavedView(person_id=actor.id, name=data.name, query=query)
     db.add(row)
     commit(db)
     return columns(row)
