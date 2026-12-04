@@ -64,6 +64,7 @@ class Program(Base):
     __tablename__ = "programs"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True)
+    deleted_at = mapped_column(DateTime(timezone=True), index=True)
     epm_id = mapped_column(ForeignKey("people.id"))
     notes = mapped_column(Text)
     managers = relationship("Person", secondary=program_managers, lazy="selectin", order_by=Person.id)

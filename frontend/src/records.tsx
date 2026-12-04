@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from '@tanstack/react-table'
+import { flexRender, functionalUpdate, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from '@tanstack/react-table'
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircuitBoard, Download, ExternalLink, Filter, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { api, browserTimezone, displayDate, show, useData, type Board, type Page, type Parent, type Person, type Program, type Review, type Metrics } from './api'
 import { Empty, Failure, Loading, PageHeading, useTracker } from './shared'
@@ -9,6 +9,7 @@ import { Badge, BarChart, Recent } from './dashboard'
 import { checks, labels, levels, reviews, states, tools, types } from './fields'
 import { choices, Editor, Modal, type Edit, type Field, type FieldGroup, type Values, type Value } from './forms'
 import { Timeline } from './operations'
+import { Dropdown } from './dropdown'
 import { reviewFields, reviewReadout } from './review-fields'
 import { ReviewTimeline } from './review-timeline'
 
@@ -64,15 +65,24 @@ export function BoardCreate({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void
 }
 
 export function Boards() {
-  const {people,programs,toast}=useTracker()
+  const {person,people,programs,toast}=useTracker()
   const timezone=browserTimezone()
   const [params,setParams]=useSearchParams()
   const q=params.get('q')||''
   const [term,setTerm]=useState(q)
-  const [filters,setFilters]=useState(false)
   const [save,setSave]=useState(false)
   const [saveError,setSaveError]=useState('')
-  const [visible,setVisible]=useState<VisibilityState>({created_at:false})
+  const columnPreference='boards.columns.'+person.id
+  const [visible,setVisible]=useState<VisibilityState>(()=>{
+    const defaults={created_at:false,layout_ri_id:false}
+    try {
+      const stored:unknown=JSON.parse(localStorage.getItem(columnPreference)||'null')
+      if(stored&&typeof stored==='object'){
+        return {...defaults,...Object.fromEntries(Object.entries(stored).filter(([,value])=>typeof value==='boolean'))}
+      }
+    } catch { /* Keep the defaults when storage is unavailable. */ }
+    return defaults
+  })
   const query=new URLSearchParams(params)
   query.delete('new')
   if(!query.has('tz'))query.set('tz',timezone)
@@ -103,6 +113,7 @@ export function Boards() {
     {accessorKey:'active',header:'Status',cell:({row})=><Badge active={row.original.active}/>},
     {accessorKey:'board_type',header:'Type',cell:({getValue})=>show(getValue())},
     {accessorKey:'schematic_ri_id',header:'Schematic RI',enableSorting:false,cell:({row})=>name(people,row.original.schematic_ri_id)},
+    {accessorKey:'layout_ri_id',header:'Layout RI',cell:({row})=>name(people,row.original.layout_ri_id)},
     {accessorKey:'complexity',header:'Complexity',cell:({getValue})=>show(getValue())},
     {accessorKey:'maturity',header:'Maturity',cell:({getValue})=>getValue()===0?'0 (legacy)':show(getValue())},
     ...(['created_at','updated_at'] as const).map(key=>({accessorKey:key,header:labels[key],cell:({row}:{row:{original:Board}})=>displayDate(row.original[key])})),
@@ -110,7 +121,12 @@ export function Boards() {
   const sort=params.get('sort')||'identifier'
   const page=Number(params.get('page')||1)
   const table=useReactTable({data:data?.items||[],columns,getCoreRowModel:getCoreRowModel(),manualSorting:true,manualPagination:true,
-    state:{columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:setVisible})
+    state:{columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:update=>{
+      const next=functionalUpdate(update,visible)
+      setVisible(next)
+      try {localStorage.setItem(columnPreference,JSON.stringify(next))}
+      catch { /* Column selection still works without browser storage. */ }
+    }})
   const selections:Field[]=[{key:'active',options:[{value:'true',label:'Active'},{value:'false',label:'Inactive'}]},...fields.ownership,...fields.classification,
     {key:'program_ids',options:programs.map(p=>({value:p.id,label:p.name}))},{key:'review_kind',options:choices(reviews)},
     {key:'review_state',options:choices(states)},{key:'verification',options:choices(states)},
@@ -127,26 +143,38 @@ export function Boards() {
     <section className="panel">
       <div className="toolbar">
         <label className="search-field"><Search size={16}/><input aria-label="Board identifier search" placeholder="Search by board identifier" value={term} onChange={e=>setTerm(e.target.value)}/></label>
-        <Button variant="outline" onClick={()=>setFilters(!filters)} aria-expanded={filters}><Filter size={15}/> Filters{filterCount?' ('+filterCount+')':''}</Button>
-        <details className="dropdown"><summary>Columns <ChevronDown size={14}/></summary><div>{table.getAllLeafColumns().map(c=><label className="check" key={c.id}><input type="checkbox" checked={c.getIsVisible()} onChange={c.getToggleVisibilityHandler()}/>{String(c.columnDef.header)}</label>)}</div></details>
-        <details className="dropdown"><summary><Download size={15}/> Export</summary><div>{['xlsx','csv'].map(fmt=><a key={fmt} href={'/api/export/boards?'+query+'&fmt='+fmt}>{fmt==='xlsx'?'Excel (.xlsx)':'CSV (.csv)'}</a>)}</div></details>
-        <details className="dropdown"><summary>Saved views <ChevronDown size={14}/></summary><div>
+        <Dropdown label={<><Filter size={15}/> Filters{filterCount?' ('+filterCount+')':''}</>} wide>
+          <div className="filters">
+            <div className="form-grid">
+              {selections.map(f=><fieldset key={f.key} className="filter-group"><legend>{filterLabels[f.key]||labels[f.key]}</legend>
+                <select multiple aria-label={filterLabels[f.key]||labels[f.key]} value={params.getAll(f.key)} onChange={e=>change(f.key,Array.from(e.target.selectedOptions,o=>o.value))}>
+                  {f.options?.map(o=><option value={o.value} key={o.value}>{o.label}</option>)}
+                </select>
+              </fieldset>)}
+              {Object.entries({created:'Creation date',updated:'Last modification date',review:'Current review date',activity:'Activity date'}).map(([key,label])=><fieldset className="filter-group" key={key}>
+                <legend>{label}</legend><div className="date-pair">{['from','to'].map(side=><label key={side}>{side==='from'?'From':'Through'}<input type="date" value={params.get(key+'_'+side)||''} onChange={e=>change(key+'_'+side,[e.target.value])}/></label>)}</div>
+              </fieldset>)}
+            </div>
+            {parentOptions.error&&<Failure message={parentOptions.error}/>}
+            <small>Use Ctrl or Command to select multiple values. Date ranges include both selected dates.</small>
+          </div>
+        </Dropdown>
+        <Dropdown label={<>Columns <ChevronDown size={14}/></>}>
+          {table.getAllLeafColumns().map(c=><label className="check" key={c.id}><input type="checkbox" checked={c.getIsVisible()} onChange={c.getToggleVisibilityHandler()}/>{String(c.columnDef.header)}</label>)}
+        </Dropdown>
+        <Dropdown label={<><Download size={15}/> Export</>} closeOnAction>
+          {['xlsx','csv'].map(fmt=><a key={fmt} href={'/api/export/boards?'+query+'&fmt='+fmt}>{fmt==='xlsx'?'Excel (.xlsx)':'CSV (.csv)'}</a>)}
+        </Dropdown>
+        <Dropdown label={<>Saved views <ChevronDown size={14}/></>} closeOnAction>
           {views.error&&<small>{views.error}</small>}
           {views.data?.map(view=><div className="view-row" key={view.id}><button onClick={()=>setParams(view.query)}>{view.name}</button><button className="icon-button" aria-label={'Delete '+view.name} onClick={()=>void deleteSaved(view.id)}><Trash2 size={14}/></button></div>)}
-          <button onClick={()=>{setSaveError('');setSave(true)}}>Save current view</button></div></details>
+          <button onClick={()=>{setSaveError('');setSave(true)}}>Save current view</button>
+        </Dropdown>
       </div>
       {save&&<Modal title="Save personal view" onClose={()=>setSave(false)}><form className="editor" onSubmit={async e=>{
         e.preventDefault();const form=new FormData(e.currentTarget);const saved=new URLSearchParams(params);saved.delete('page')
         try{await api('/views','POST',{name:form.get('name'),query:saved.toString()});views.reload();setSave(false);toast('View saved')}catch(e){setSaveError((e as Error).message)}
       }}>{saveError&&<Failure message={saveError}/>}<label>View name<input name="name" maxLength={120} required/></label><div className="form-actions"><Button>Save view</Button></div></form></Modal>}
-      {filters&&<div className="filters"><div className="form-grid">
-        {selections.map(f=><fieldset key={f.key} className="filter-group"><legend>{filterLabels[f.key]||labels[f.key]}</legend>
-          <select multiple aria-label={filterLabels[f.key]||labels[f.key]} value={params.getAll(f.key)} onChange={e=>change(f.key,Array.from(e.target.selectedOptions,o=>o.value))}>
-            {f.options?.map(o=><option value={o.value} key={o.value}>{o.label}</option>)}</select></fieldset>)}
-        {Object.entries({created:'Creation date',updated:'Last modification date',review:'Current review date',activity:'Activity date'}).map(([key,label])=><fieldset className="filter-group" key={key}>
-          <legend>{label}</legend><div className="date-pair">{['from','to'].map(side=><label key={side}>{side==='from'?'From':'Through'}<input type="date" value={params.get(key+'_'+side)||''} onChange={e=>change(key+'_'+side,[e.target.value])}/></label>)}</div>
-        </fieldset>)}
-      </div>{parentOptions.error&&<Failure message={parentOptions.error}/>}<small>Use Ctrl or Command to select multiple values. Date ranges include both selected dates.</small></div>}
       {(q||filterCount>0)&&<div className="filter-summary"><span>{filterCount} filter values applied</span><Button variant="ghost" onClick={()=>{setTerm('');setParams({})}}>Clear all filters</Button></div>}
       {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="table-scroll"><table>
         <thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th key={h.id} aria-sort={h.column.getIsSorted()==='asc'?'ascending':h.column.getIsSorted()==='desc'?'descending':undefined}>
@@ -208,7 +236,7 @@ export function BoardDetail() {
     <Link className="back" to="/boards"><ArrowLeft size={15}/> Boards</Link>
     <PageHeading title={board.identifier} description={'Last modified '+displayDate(board.updated_at)+' by '+name(people,board.updated_by)}
       action={<div className="header-actions">{locked?<span className="badge inactive">Deleted</span>:<Badge active={board.active}/>}
-        {person.admin&&<Button variant={locked?'outline':'danger'} onClick={()=>confirmAction('/lifecycle','POST',locked?'Restore this board?':'Soft-delete this board?',{action:locked?'restore':'delete'})}>{locked?'Restore board':'Delete board'}</Button>}</div>}/>
+        {person.admin&&<Button variant={locked?'outline':'danger'} onClick={()=>confirmAction('/lifecycle','POST',locked?'Restore board '+board.identifier+'?':'Delete board '+board.identifier+'?',{action:locked?'restore':'delete'})}>{locked?'Restore board':'Delete board'}</Button>}</div>}/>
     <div className="record-meta">Created {displayDate(board.created_at)} by {name(people,board.created_by)}
       {!!board.revisions?.length&&<> · Related revisions {board.revisions.map(r=><Link key={r.id} to={'/boards/'+r.id}>{r.identifier}</Link>)}</>}
     </div>
@@ -249,26 +277,46 @@ export function Programs() {
 }
 export function ProgramDetail() {
   const {id}=useParams()
-  const {data,error,reload}=useData<Program&{boards:Board[];metrics:Metrics}>('/programs/'+id,30_000)
+  const {data,error,reload}=useData<Program&{boards:Board[];metrics:Metrics;association_count:number}>('/programs/'+id,30_000)
   const {program}=useFields()
-  const {toast,refresh}=useTracker()
+  const {person,toast,refresh}=useTracker()
+  const [changing,setChanging]=useState(false)
   if(!data)return error?<Failure message={error}/>:<Loading/>
+  const locked=!!data.deleted_at
+  const count=data.association_count
+  const visibleCount=data.boards.length
+  async function changeLifecycle() {
+    if(!data)return
+    const message=locked?'Restore program '+data.name+'?':
+      'Delete program '+data.name+'? Its '+count+' associated '+(count===1?'board':'boards')+' will be kept.'
+    if(!window.confirm(message))return
+    setChanging(true)
+    try {
+      await api('/programs/'+id+'/lifecycle','POST',{action:locked?'restore':'delete'})
+      toast(locked?'Program restored':'Program deleted')
+      reload();refresh()
+    } catch(e){toast((e as Error).message)}
+    finally{setChanging(false)}
+  }
   return <><Link className="back" to="/programs"><ArrowLeft size={15}/> Programs</Link>
-    <PageHeading title={data.name} description={data.boards.length+' associated boards'}/>
+    <PageHeading title={data.name} description={visibleCount+' associated '+(visibleCount===1?'board':'boards')}
+      action={person.admin&&<div className="header-actions">{locked&&<span className="badge inactive">Deleted</span>}
+        <Button variant={locked?'outline':'danger'} disabled={changing} onClick={()=>void changeLifecycle()}>{locked?'Restore program':'Delete program'}</Button>
+      </div>}/>
     {error&&<Failure message={error}/>}
     <section className="panel record-section"><div className="section-heading"><h2>Associated boards</h2></div>
       {data.boards.length?<ul className="board-list">{data.boards.map(b=><li key={b.id}><Link to={'/boards/'+b.id}>{b.identifier}</Link><Badge active={b.active}/></li>)}</ul>:<Empty>No boards are associated with this program.</Empty>}
     </section>
     <ReviewTimeline boards={data.boards}/>
-    <div className="program-summary separate" aria-label="Program summary" role="region">
+    {!locked&&<div className="program-summary separate" aria-label="Program summary" role="region">
       <BarChart title="Board Maturity Distribution" items={data.metrics.maturity} filter="maturity" scope={data.id}/>
       <BarChart title="Verification States" items={data.metrics.verification} filter="verification" state scope={data.id}/>
       <BarChart title="Review States" items={data.metrics.reviews} filter="review_state" state scope={data.id}/>
-    </div>
-    <div className="separate"><RecordSection collapsible key={id} title="Program details" fields={program} record={selectValues(data,programKeys)} save={async edit=>{
+    </div>}
+    <div className="separate"><RecordSection collapsible readOnly={locked} key={id} title="Program details" fields={program} record={selectValues(data,programKeys)} save={async edit=>{
       await api('/programs/'+id,'PATCH',edit);toast('Program updated');reload();refresh()
     }}/></div>
     <Timeline programId={data.id}/>
-    <Recent boards={data.boards.slice(0,8)} all={'/boards?program_ids='+id+'&sort=-updated_at'}/>
+    {!locked&&<Recent boards={data.boards.slice(0,8)} all={'/boards?program_ids='+id+'&sort=-updated_at'}/>}
   </>
 }

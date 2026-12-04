@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.exc import IntegrityError
 
 from .db import now
@@ -50,16 +50,17 @@ def audit(db, actor, entity, row_id, action, field, previous=None, value=None, b
 
 
 def program_data(program):
-    return dict(columns(program), manager_ids=[p.id for p in program.managers],
-                deputy_ids=[p.id for p in program.deputies])
+    return dict(columns(program), deleted_at=json_value(program.deleted_at),
+                manager_ids=[p.id for p in program.managers], deputy_ids=[p.id for p in program.deputies])
 
 
 def board_data(board):
+    programs = [program for program in board.programs if program.deleted_at is None]
     return dict(
         {key: json_value(value) for key, value in columns(board).items()},
         board_ri_ids=[p.id for p in board.board_ris],
-        program_ids=[p.id for p in board.programs],
-        programs=[program_data(p) for p in board.programs],
+        program_ids=[p.id for p in programs],
+        programs=[program_data(p) for p in programs],
         parents=[columns(parent) for parent in board.parents],
         reviews=[review_data(review) for review in board.reviews],
     )
@@ -131,6 +132,8 @@ def recipients(board):
     result = {board.schematic_ri_id, board.layout_ri_id}
     result.update(p.id for p in board.board_ris)
     for program in board.programs:
+        if program.deleted_at is not None:
+            continue
         result.update(p.id for p in program.managers + program.deputies)
     result.discard(None)
     return sorted(result)
@@ -175,7 +178,11 @@ def apply_board(db, board, actor, values, creating=False):
         if before == value:
             continue
         if key == "program_ids":
-            board.programs = references(db, Program, value)
+            selected = references(db, Program, value)
+            if any(program.deleted_at is not None for program in selected):
+                raise HTTPException(422, "A selected program has been deleted")
+            historical = [program for program in board.programs if program.deleted_at is not None]
+            board.programs = selected + historical
         elif key == "board_ri_ids":
             board.board_ris = references(db, Person, value)
         else:
@@ -197,7 +204,7 @@ def apply_board(db, board, actor, values, creating=False):
 
 
 ENUM_FILTERS = ("board_type", "complexity", "reuse_level", "maturity", "schematic_tool", "layout_tool", "components_status")
-SORTS = ("identifier", "active", "board_type", "complexity", "maturity", "created_at", "updated_at")
+SORTS = ("identifier", "active", "board_type", "complexity", "maturity", "created_at", "updated_at", "layout_ri_id")
 
 
 def calendar_range(query, key, column, is_date=False):
@@ -248,7 +255,7 @@ def board_query(query, actor):
                 if key == "board_ri_ids":
                     stmt = stmt.where(Board.board_ris.any(Person.id.in_(ids)))
                 elif key == "program_ids":
-                    stmt = stmt.where(Board.programs.any(Program.id.in_(ids)))
+                    stmt = stmt.where(Board.programs.any(Program.id.in_(ids) & Program.deleted_at.is_(None)))
                 else:
                     stmt = stmt.where(getattr(Board, key).in_(ids))
     except ValueError:
@@ -280,6 +287,10 @@ def board_query(query, actor):
     key = sort.removeprefix("-")
     if key not in SORTS:
         raise HTTPException(422, "Unknown sort column")
+    if key == "layout_ri_id":
+        column = select(func.lower(Person.display_name)).where(Person.id == Board.layout_ri_id).scalar_subquery()
+        order = column.desc() if descending else column.asc()
+        return stmt.order_by(order.nulls_last(), Board.id)
     column = getattr(Board, key)
     return stmt.order_by(column.desc() if descending else column.asc(), Board.id)
 

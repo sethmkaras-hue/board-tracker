@@ -274,7 +274,7 @@ def remove_parent(board_id: int, parent_id: int, actor=Depends(user), db=Depends
 
 @app.get("/api/programs")
 def programs(actor=Depends(user), db=Depends(database)):
-    return [program_data(row) for row in db.scalars(select(Program).order_by(Program.name))]
+    return [program_data(row) for row in db.scalars(select(Program).where(Program.deleted_at.is_(None)).order_by(Program.name))]
 
 
 def patch_program(db, row, values, actor, current=None):
@@ -317,6 +317,8 @@ def create_program(data: ProgramFields, actor=Depends(user), db=Depends(database
 @app.patch("/api/programs/{program_id:int}")
 def update_program(program_id: int, edit: Edit, actor=Depends(user), db=Depends(database)):
     row = get(db, Program, program_id, lock=True)
+    if row.deleted_at:
+        raise HTTPException(404, "Program not found")
     current = program_data(row)
     values = parse(ProgramFields, {key: current[key] for key in ProgramFields.model_fields} | edit.changes)
     values = {key: sorted(set(values[key])) if key in ("manager_ids", "deputy_ids") else values[key] for key in edit.changes}
@@ -324,12 +326,51 @@ def update_program(program_id: int, edit: Edit, actor=Depends(user), db=Depends(
     return patch_program(db, row, values, actor, current)
 
 
+def get_program(db, program_id, actor):
+    row = get(db, Program, program_id)
+    if row.deleted_at and not actor.admin:
+        raise HTTPException(404, "Program not found")
+    return row
+
+
+@app.post("/api/programs/{program_id:int}/lifecycle")
+def program_lifecycle(program_id: int, action: Literal["delete", "restore"] = Body(embed=True),
+                      actor=Depends(admin), db=Depends(database)):
+    row = get(db, Program, program_id, lock=True)
+    if bool(row.deleted_at) != (action == "delete"):
+        before = row.deleted_at
+        row.deleted_at = now() if action == "delete" else None
+        audit(db, actor, "program", row.id, action, "deleted_at", before, row.deleted_at)
+        commit(db)
+    return program_data(row)
+
+
 @app.get("/api/programs/{program_id:int}")
 def program_detail(program_id: int, actor=Depends(user), db=Depends(database)):
-    row = get(db, Program, program_id)
-    boards = db.scalars(board_query(QueryParams({"program_ids": program_id, "sort": "-updated_at"}), actor))
-    records = [board_data(board) for board in boards]
-    return dict(program_data(row), boards=records, metrics=distributions(db, select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == row.id))))
+    row = get_program(db, program_id, actor)
+    board_ids = select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == row.id))
+    boards = db.scalars(select(Board).where(Board.id.in_(board_ids)).order_by(Board.updated_at.desc(), Board.id))
+    association_count = db.scalar(select(func.count()).select_from(board_programs).where(board_programs.c.member_id == row.id))
+    return dict(program_data(row), boards=[board_data(board) for board in boards],
+                association_count=association_count, metrics=distributions(db, board_ids))
+
+
+@app.get("/api/admin/deleted/{kind}")
+def deleted_records(kind: Literal["boards", "programs"], page: int = Query(1, ge=1),
+                    actor=Depends(admin), db=Depends(database)):
+    model, label, entity = (Board, Board.identifier, "board") if kind == "boards" else (Program, Program.name, "program")
+    deleted_by = select(Audit.username).where(
+        Audit.entity == entity, Audit.entity_id == model.id,
+        Audit.action == "delete", Audit.field == "deleted_at",
+    ).order_by(Audit.id.desc()).limit(1).scalar_subquery()
+    deleted = model.deleted_at.is_not(None)
+    statement = select(model.id, label, model.deleted_at, deleted_by).where(deleted)
+    rows = db.execute(statement.order_by(model.deleted_at.desc(), model.id).offset((page - 1) * 25).limit(25))
+    return {
+        "items": [dict(id=row_id, label=name, deleted_at=json_value(timestamp), deleted_by=username)
+                  for row_id, name, timestamp, username in rows],
+        "total": db.scalar(select(func.count()).select_from(model).where(deleted)),
+    }
 
 
 def distributions(db, board_ids):
@@ -346,7 +387,7 @@ def distributions(db, board_ids):
         "verification": count_by(Review.state, Review.board_id.in_(board_ids), Review.kind == REVIEWS[-1]),
         "programs": dict(db.execute(
             select(Program.name, func.count()).join(board_programs, board_programs.c.member_id == Program.id)
-            .where(board_programs.c.owner_id.in_(board_ids))
+            .where(board_programs.c.owner_id.in_(board_ids), Program.deleted_at.is_(None))
             .group_by(Program.name).order_by(func.count().desc(), Program.name)
         ).all()),
     }
@@ -366,11 +407,18 @@ def dashboard(actor=Depends(user), db=Depends(database)):
                 stale=count({"stale": "true"}), recent=[board_data(board) for board in recent])
 
 
-def activity_query(actor, board_id=None, program_id=None):
+def activity_query(db, actor, board_id=None, program_id=None):
+    if board_id is not None:
+        get_board(db, board_id, actor, include_deleted=True)
+    if program_id is not None:
+        get_program(db, program_id, actor)
     stmt = select(Audit).order_by(Audit.id.desc())
-    if not actor.admin:
+    if board_id is None:
         stmt = stmt.where(or_(Audit.board_id.is_(None), Audit.board_id.in_(select(Board.id).where(Board.deleted_at.is_(None)))))
-    if board_id:
+    if program_id is None:
+        stmt = stmt.where(or_(Audit.entity != "program",
+                              Audit.entity_id.in_(select(Program.id).where(Program.deleted_at.is_(None)))))
+    if board_id is not None:
         stmt = stmt.where(Audit.board_id == board_id)
     if program_id is not None:
         program_boards = select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == program_id))
@@ -387,7 +435,7 @@ def audit_data(row):
 
 @app.get("/api/activity")
 def activity(board_id: int | None = None, program_id: int | None = None, page: int = Query(1, ge=1), actor=Depends(user), db=Depends(database)):
-    query = activity_query(actor, board_id, program_id)
+    query = activity_query(db, actor, board_id, program_id)
     return {"items": [audit_data(row) for row in db.scalars(query.offset((page-1)*50).limit(50))],
             "total": db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))}
 
@@ -401,7 +449,7 @@ def attachment(data, name, fmt):
 def activity_export(fmt: Literal["csv", "xlsx"] = "xlsx", board_id: int | None = None, program_id: int | None = None,
                     actor=Depends(user), db=Depends(database)):
     keys = [c.key for c in Audit.__table__.columns if c.key != "deletion_recipients"]
-    rows = [[audit_data(row)[key] for key in keys] for row in db.scalars(activity_query(actor, board_id, program_id))]
+    rows = [[audit_data(row)[key] for key in keys] for row in db.scalars(activity_query(db, actor, board_id, program_id))]
     return attachment(export(rows, keys, fmt), "activity", fmt)
 
 

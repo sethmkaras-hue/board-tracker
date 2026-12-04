@@ -6,7 +6,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 workspace = TemporaryDirectory()
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", f"sqlite:///{workspace.name}/tests.db")
@@ -14,7 +14,7 @@ os.environ.update(APP_ENV="development", DEV_AUTH="1", DEV_PASSWORD="test only")
 
 from tracker.db import Session
 from tracker.main import app
-from tracker.models import Person, Review
+from tracker.models import Person, Program, Review
 
 
 @pytest.fixture(autouse=True)
@@ -22,9 +22,10 @@ def migrated_database():
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(config, "head")
     yield config
-    # This fixture uses disposable data. Empty review rows before the guarded downgrade.
+    # Clear data protected by downgrade guards in this disposable database.
     with Session.begin() as db:
         db.execute(delete(Review))
+        db.execute(update(Program).values(deleted_at=None))
     command.downgrade(config, "base")
 
 
