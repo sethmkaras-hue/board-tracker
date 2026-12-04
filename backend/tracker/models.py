@@ -1,6 +1,6 @@
 from datetime import date as calendar_date
 
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, JSON, String, Table, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, JSON, String, Table, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, now
@@ -34,6 +34,7 @@ class Board(Base):
     __table_args__ = (CheckConstraint("maturity BETWEEN 0 AND 4", name="maturity_range"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     identifier: Mapped[str] = mapped_column(String(9), unique=True)
+    board_name = mapped_column(String(128))
     base: Mapped[str] = mapped_column(String(8), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     deleted_at = mapped_column(DateTime(timezone=True), index=True)
@@ -48,6 +49,8 @@ class Board(Base):
     components_status = mapped_column(String(20))
     aras_board_url = mapped_column(Text)
     aras_export_url = mapped_column(Text)
+    export_classification_complete: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    unit_test_procedure_url = mapped_column(Text)
     overview_url = mapped_column(Text)
     notes = mapped_column(Text)
     created_at = mapped_column(DateTime(timezone=True), default=now, nullable=False, index=True)
@@ -56,8 +59,16 @@ class Board(Base):
     updated_by = mapped_column(ForeignKey("people.id"), nullable=False)
     board_ris = relationship("Person", secondary=board_people, lazy="selectin", order_by=Person.id)
     programs = relationship("Program", secondary=board_programs, lazy="selectin", order_by="Program.id")
+    additional_types = relationship("BoardAdditionalType", lazy="selectin", cascade="all, delete-orphan",
+                                    order_by="BoardAdditionalType.board_type")
     parents = relationship("ParentSystem", lazy="selectin", cascade="all, delete-orphan", order_by="ParentSystem.id")
     reviews = relationship("Review", lazy="selectin", cascade="all, delete-orphan", order_by="Review.kind")
+
+
+class BoardAdditionalType(Base):
+    __tablename__ = "board_additional_types"
+    board_id: Mapped[int] = mapped_column(ForeignKey("boards.id", ondelete="CASCADE"), primary_key=True)
+    board_type: Mapped[str] = mapped_column(String(24), primary_key=True, index=True)
 
 
 class Program(Base):

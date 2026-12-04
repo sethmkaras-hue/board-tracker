@@ -123,4 +123,23 @@ Compare counts and inspect representative records and the audit trigger. For pro
 
 Take and verify a backup before changing code. Stop the old services, update the checkout, rebuild, run `podman-compose run --rm backend alembic upgrade head`, and restart. If the migration fails, keep application traffic stopped and investigate before retrying. With systemd enabled, start the stack with `systemctl --user start board-tracker.service` after migrating. Verify the health endpoint, logs, and a representative board.
 
+### Round 2 board metadata migration
+
+Use the manual upgrade sequence in this section so the migration runs before the new application serves traffic. After verifying the backup and stopping the running services, build the new images and run the Alembic upgrade as the existing rootless deployment account. Use the schema owner for the migration when the schema owner and runtime role are separate.
+
+```sh
+podman-compose build
+podman-compose run --rm backend alembic upgrade head
+```
+
+Revision `b738fe62d413` adds a nullable board name, a nullable unit test procedure URL, a completion flag defaulting to false, and a table for additional board types. The existing classification and legacy ARAS link remain in place. If the roles are separate, the schema owner grants the runtime role SELECT, INSERT, and DELETE on `board_additional_types` in the application schema before running diagnostics and starting services.
+
+```sh
+podman-compose run --rm backend python -m tracker.diagnostics schema
+podman-compose up -d
+podman-compose ps
+```
+
+Check a board, its Design Documentation, and the dashboard after startup. The migration refuses to downgrade once the new fields or additional classifications contain data.
+
 If moving from the earlier bundled PostgreSQL deployment, stop the old app and worker using the old configuration, then take a logical dump of that database and restore it into the externally managed database before applying migrations. Retain the old database volume until the external database has been verified. The new stack has no database service or database volume.

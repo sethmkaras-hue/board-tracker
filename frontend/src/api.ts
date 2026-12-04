@@ -11,17 +11,17 @@ export type Review = {
   review_start_date:string|null; effective_review_start_date:string|null; assignments:ReviewAssignment[]
 }
 export type Board = {
-  id:number; identifier:string; active:boolean; deleted_at:string|null; schematic_ri_id:number;
+  id:number; identifier:string; board_name:string|null; active:boolean; deleted_at:string|null; schematic_ri_id:number;
   layout_ri_id:number|null; board_ri_ids:number[]; program_ids:number[]; programs:Program[];
   parents:Parent[]; reviews:Review[]; created_at:string; updated_at:string; created_by:number; updated_by:number;
-  board_type:string|null; complexity:string|null; reuse_level:string|null; maturity:number|null;
+  board_type:string|null; board_types:string[]; complexity:string|null; reuse_level:string|null; maturity:number|null;
   schematic_tool:string|null; layout_tool:string|null; components_status:string|null;
-  aras_board_url:string|null; aras_export_url:string|null; overview_url:string|null; notes:string|null;
+  unit_test_procedure_url:string|null; export_classification_complete:boolean; next_review?:string|null; next_review_date?:string|null; aras_board_url:string|null; aras_export_url:string|null; overview_url:string|null; notes:string|null;
   revisions?:{id:number; identifier:string}[];
 }
 export type Event = {id:number; board_id:number|null; board_label:string|null; action:string; field:string; username:string; timestamp:string; previous:unknown; value:unknown; entity:string}
 export type Metrics = Record<'types'|'maturity'|'complexity'|'reviews'|'verification'|'programs',Record<string,number>>
-export type DashboardData = Metrics & {active:number; inactive:number; assigned:number; stale:number; recent:Board[]}
+export type DashboardData = Metrics & {active:number; inactive:number; assigned:number; stale:number; chart_board_count:number; recent:Board[]}
 export type Page<T> = {items:T[]; total:number}
 export class ApiError extends Error {
   constructor(public status:number, public detail:unknown) {

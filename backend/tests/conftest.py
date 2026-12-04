@@ -14,7 +14,7 @@ os.environ.update(APP_ENV="development", DEV_AUTH="1", DEV_PASSWORD="test only")
 
 from tracker.db import Session
 from tracker.main import app
-from tracker.models import Person, Program, Review
+from tracker.models import Board, BoardAdditionalType, Person, Program, Review
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +26,8 @@ def migrated_database():
     with Session.begin() as db:
         db.execute(delete(Review))
         db.execute(update(Program).values(deleted_at=None))
+        db.execute(delete(BoardAdditionalType))
+        db.execute(update(Board).values(board_name=None, unit_test_procedure_url=None, export_classification_complete=False))
     command.downgrade(config, "base")
 
 

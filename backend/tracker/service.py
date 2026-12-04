@@ -9,12 +9,12 @@ from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .db import now
-from .models import Audit, Board, ParentSystem, Person, Program, Review, ReviewAssignment
-from .schema import BoardFields, REVIEWS
+from .models import Audit, Board, BoardAdditionalType, ParentSystem, Person, Program, Review, ReviewAssignment
+from .schema import REVIEWS, STATES, TYPES
 
 REVIEW_PLANNING_ENTITY = "review_planning"
 
@@ -55,9 +55,11 @@ def program_data(program):
 
 
 def board_data(board):
+    classifications = {board.board_type, *(item.board_type for item in board.additional_types)}
     programs = [program for program in board.programs if program.deleted_at is None]
     return dict(
         {key: json_value(value) for key, value in columns(board).items()},
+        board_types=[kind for kind in TYPES if kind in classifications],
         board_ri_ids=[p.id for p in board.board_ris],
         program_ids=[p.id for p in programs],
         programs=[program_data(p) for p in programs],
@@ -170,6 +172,23 @@ def apply_board(db, board, actor, values, creating=False):
     current = {} if creating else board_data(board)
     changed = {}
     for key, value in values.items():
+        if key in ("board_type", "board_types"):
+            if key == "board_type" and current.get(key) == value:
+                continue
+            selected = value if key == "board_types" else [value] if value else []
+            existing = current.get("board_types", [])
+            if existing != selected:
+                primary = board.board_type if board.board_type in selected else next(iter(selected), None)
+                extras = set(selected) - {primary}
+                retained = [item for item in board.additional_types if item.board_type in extras]
+                board.additional_types = retained + [
+                    BoardAdditionalType(board_type=kind) for kind in selected
+                    if kind in extras and not any(item.board_type == kind for item in retained)
+                ]
+                board.board_type = primary
+                audit_key = "board_types" if key == "board_types" or len(existing) > 1 else key
+                changed[audit_key] = (existing, selected) if audit_key == "board_types" else (current.get(key), value)
+            continue
         if key in ("schematic_ri_id", "layout_ri_id") and value is not None:
             references(db, Person, [value])
         if key in ("program_ids", "board_ri_ids"):
@@ -203,8 +222,8 @@ def apply_board(db, board, actor, values, creating=False):
               describe(db, key, before), describe(db, key, value), board)
 
 
-ENUM_FILTERS = ("board_type", "complexity", "reuse_level", "maturity", "schematic_tool", "layout_tool", "components_status")
-SORTS = ("identifier", "active", "board_type", "complexity", "maturity", "created_at", "updated_at", "layout_ri_id")
+ENUM_FILTERS = ("complexity", "reuse_level", "maturity", "schematic_tool", "layout_tool", "components_status")
+SORTS = ("identifier", "active", "board_type", "complexity", "maturity", "created_at", "updated_at", "layout_ri_id", "board_name", "reuse_level", "components_status", "export_classification_complete")
 
 
 def calendar_range(query, key, column, is_date=False):
@@ -224,6 +243,13 @@ def calendar_range(query, key, column, is_date=False):
     return result
 
 
+def board_list_date(query):
+    try:
+        return now().astimezone(ZoneInfo(query.get("tz", "UTC"))).date().isoformat()
+    except (KeyError, ValueError):
+        raise HTTPException(422, "Invalid timezone") from None
+
+
 def board_query(query, actor):
     stmt = select(Board)
     if query.get("deleted") == "true":
@@ -233,12 +259,19 @@ def board_query(query, actor):
     else:
         stmt = stmt.where(Board.deleted_at.is_(None))
     if term := query.get("q"):
-        stmt = stmt.where(Board.identifier.icontains(term, autoescape=True))
+        stmt = stmt.where(or_(Board.identifier.icontains(term, autoescape=True),
+                              Board.board_name.icontains(term, autoescape=True)))
     values = query.getlist("active")
     if values:
         if any(value not in ("true", "false") for value in values):
             raise HTTPException(422, "Invalid active filter")
         stmt = stmt.where(Board.active.in_([value == "true" for value in values]))
+    if values := query.getlist("board_type"):
+        stmt = stmt.where(or_(Board.board_type.in_(values), Board.additional_types.any(BoardAdditionalType.board_type.in_(values))))
+    if values := query.getlist("export_classification_complete"):
+        if any(value not in ("true", "false") for value in values):
+            raise HTTPException(422, "Invalid export classification filter")
+        stmt = stmt.where(Board.export_classification_complete.in_([value == "true" for value in values]))
     try:
         for key in ENUM_FILTERS:
             if values := query.getlist(key):
@@ -263,8 +296,8 @@ def board_query(query, actor):
     if query.get("assigned") == "me":
         stmt = stmt.where((Board.schematic_ri_id == actor.id) | (Board.layout_ri_id == actor.id) | Board.board_ris.any(Person.id == actor.id))
     if query.get("stale") == "true":
-        stmt = stmt.where(~exists(select(Audit.id).where(
-            Audit.board_id == Board.id, Audit.timestamp >= now() - timedelta(days=30)
+        stmt = stmt.where(Board.active.is_(True), Board.deleted_at.is_(None), ~exists(select(Audit.id).where(
+            Audit.board_id == Board.id, Audit.timestamp > now() - timedelta(days=30)
         )))
     if values := query.getlist("parent"):
         stmt = stmt.where(Board.parents.any(ParentSystem.name.in_(values)))
@@ -285,14 +318,26 @@ def board_query(query, actor):
     sort = query.get("sort", "identifier")
     descending = sort.startswith("-")
     key = sort.removeprefix("-")
-    if key not in SORTS:
-        raise HTTPException(422, "Unknown sort column")
     if key == "layout_ri_id":
         column = select(func.lower(Person.display_name)).where(Person.id == Board.layout_ri_id).scalar_subquery()
-        order = column.desc() if descending else column.asc()
-        return stmt.order_by(order.nulls_last(), Board.id)
-    column = getattr(Board, key)
-    return stmt.order_by(column.desc() if descending else column.asc(), Board.id)
+    elif key == "board_name":
+        column = func.lower(Board.board_name)
+    elif key == "next_review_date":
+        today = date.fromisoformat(board_list_date(query))
+        column = select(func.min(Review.date)).where(
+            Review.board_id == Board.id, Review.date >= today, Review.state.is_distinct_from("Complete"),
+        ).scalar_subquery()
+    elif match := re.fullmatch(r"review_([0-4])_(date|state)", key):
+        index, field = match.groups()
+        value = Review.date if field == "date" else case({state: rank for rank, state in enumerate(STATES)}, value=Review.state)
+        column = select(value).where(Review.board_id == Board.id, Review.kind == REVIEWS[int(index)]).scalar_subquery()
+    elif key in SORTS:
+        order = getattr(Board, key)
+        return stmt.order_by(order.desc() if descending else order.asc(), Board.id)
+    else:
+        raise HTTPException(422, "Unknown sort column")
+    order = column.desc() if descending else column.asc()
+    return stmt.order_by(order.nulls_last(), Board.id)
 
 
 def safe_cell(value):

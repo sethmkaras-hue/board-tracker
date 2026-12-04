@@ -4,8 +4,9 @@ import { ApiError, show, type ReviewAssignmentInput } from './api'
 import { Failure } from './shared'
 import { labels } from './fields'
 import { Button } from './components/ui/button'
+import { UrlInput } from './url-field'
 
-export type Value = string|number|boolean|number[]|ReviewAssignmentInput[]|null
+export type Value = string|number|boolean|number[]|string[]|ReviewAssignmentInput[]|null
 export type Values = Record<string,Value>
 type Choice = {value:string|number; label:string}
 export type Field = {key:string; label?:string; options?:Choice[]; kind?:'many'|'notes'|'boolean'|'number'|'url'|'date'; required?:boolean; numeric?:boolean; help?:string; max?:string; wide?:boolean; render?:(value:Value,onChange:(value:Value)=>void,draft:Values,error?:string)=>ReactNode}
@@ -52,7 +53,9 @@ export function FieldEditor({field,value,onChange,error}:{field:Field;value:Valu
   const bytes=4096-new TextEncoder().encode(String(value??'')).length
   const legacyMaturity=field.key==='maturity'&&value===0
   const validation={ 'aria-invalid':error?true:undefined, 'aria-describedby':error?id+'-error':undefined }
-  if(field.kind==='boolean') return <label className="check"><input type="checkbox" checked={!!value} onChange={e=>onChange(e.target.checked)}/>{label}</label>
+  if(field.kind==='boolean') return <div className="form-field" data-field={field.key}><label className="check">
+    <input type="checkbox" checked={!!value} onChange={e=>onChange(e.target.checked)} aria-describedby={field.help?id+'-help':undefined}/>{label}
+    </label>{field.help&&<small id={id+'-help'}>{field.help}</small>}</div>
   return <div data-field={field.key} className={'form-field '+(field.kind==='notes'?'wide':'')}>
     <label htmlFor={field.kind==='many'?undefined:id}>{label}{field.required?' *':''}</label>
     {field.kind==='many'?<Multi field={field} value={value} onChange={onChange}/>:
@@ -61,12 +64,13 @@ export function FieldEditor({field,value,onChange,error}:{field:Field;value:Valu
       <option value="">Select {label.toLowerCase()}</option>
       {legacyMaturity&&<option value="legacy" disabled>Select a new value</option>}
       {field.options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
+    field.kind==='url'?<UrlInput id={id} value={String(value??'')} required={field.required} help={field.help} error={error} onChange={value=>onChange(value||null)}/>:
     field.kind==='notes'?<><textarea id={id} {...validation} rows={4} value={String(value??'')} onChange={e=>onChange(e.target.value||null)}/>
       {field.help && <small className={bytes<0?'negative':''}>{bytes.toLocaleString()} UTF-8 bytes remaining</small>}</>:
-    <input id={id} {...validation} required={field.required} type={field.kind||'text'} max={field.max} min={field.kind==='number'?0:undefined} step={field.kind==='number'?1:undefined}
-      pattern={field.key==='identifier'?'SRC[0-9]{5}[A-Z]?':field.kind==='url'?'[Hh][Tt][Tt][Pp][Ss]?://.+':undefined} placeholder={field.key==='identifier'?'SRC00123A':undefined}
+    <input id={id} {...validation} required={field.required} type={field.kind||'text'} maxLength={field.key==='board_name'?128:undefined} max={field.max} min={field.kind==='number'?0:undefined} step={field.kind==='number'?1:undefined}
+      pattern={field.key==='identifier'?'SRC[0-9]{5}[A-Z]?':undefined} placeholder={field.key==='identifier'?'SRC00123A':undefined}
       value={String(value??'')} onChange={e=>onChange(e.target.value===''?null:field.kind==='number'?Number(e.target.value):e.target.value)}/>}
-    {field.help&&field.kind!=='notes'&&<small>{field.help}</small>}
+    {field.help&&field.kind!=='notes'&&field.kind!=='url'&&<small>{field.help}</small>}
     {legacyMaturity&&<small>Stored maturity is 0 (legacy).</small>}
     {error&&<small id={id+'-error'} className="negative" role="alert">{error}</small>}
   </div>

@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { allocationStatuses, type Person, type Review, type ReviewAssignmentInput } from './api'
 import { Button } from './components/ui/button'
+import { ReviewStatus } from './review-status'
 import { states } from './fields'
 import { choices, FieldEditor, type Field, type Value } from './forms'
 
@@ -80,6 +81,7 @@ export function reviewFields(people:Person[],prefix='',required=false):Field[] {
 }
 
 export function reviewReadout(review:Review,key:string) {
+  if(key==='state')return <ReviewStatus state={review.state}/>
   if(key==='date')return review.date?reviewDateLabel(review.date):'—'
   if(key==='review_start_date')return review.effective_review_start_date?
     `${reviewDateLabel(review.effective_review_start_date)} · ${review.review_start_date?'Manual override':'Automatic'}`:'—'
