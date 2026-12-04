@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, signIn, test } from './workflows'
 import { fillReviewDates } from './create-board'
 
 test.use({timezoneId:'America/Los_Angeles'})
@@ -7,10 +7,7 @@ test('sign in, create a board, edit notes, and filter the board list', async ({ 
   test.skip(!process.env.E2E_DEV_PASSWORD, 'Set E2E_DEV_PASSWORD against a dedicated development instance')
   const identifier = 'SRC' + String(Date.now() % 100000).padStart(5, '0')
   await page.addInitScript(()=>localStorage.setItem('timezone','Pacific/Kiritimati'))
-  await page.goto('/')
-  await page.getByLabel('Username').fill('demo.admin')
-  await page.getByLabel('Password').fill(process.env.E2E_DEV_PASSWORD!)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await signIn(page,'/')
   await expect(page.getByRole('heading', { name: 'Engineering dashboard' })).toBeVisible()
   await page.getByRole('link', { name: 'New board' }).click()
   await page.getByRole('dialog').getByRole('textbox', {name:'Board identifier *',exact:true}).fill(identifier)
@@ -108,10 +105,7 @@ test('defaults to dark and retains the chosen light theme', async ({page})=>{
 
 test('toolbar popovers dismiss consistently and preserve column selection', async ({page})=>{
   test.skip(!process.env.E2E_DEV_PASSWORD, 'Set E2E_DEV_PASSWORD against a dedicated development instance')
-  await page.goto('/boards')
-  await page.getByLabel('Username').fill('demo.admin')
-  await page.getByLabel('Password').fill(process.env.E2E_DEV_PASSWORD!)
-  await page.getByRole('button',{name:'Sign in'}).click()
+  await signIn(page,'/boards')
   const columns=page.getByRole('button',{name:'Columns',exact:true})
   const filters=page.getByRole('button',{name:/^Filters/})
   const exportButton=page.getByRole('button',{name:'Export',exact:true})

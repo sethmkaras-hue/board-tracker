@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { chooseRecords, expect, selectPerson, showHistory, signIn, test } from './workflows'
 import { reviews } from '../src/fields'
 import { fillReviewDates } from './create-board'
 
@@ -7,10 +7,7 @@ test('create a program, associate a board, manage reviews, and restore a deleted
   const tag = String(Date.now() % 100000).padStart(5, '0')
   const identifier = 'SRC'+tag+'B'
   const program = 'E2E Synthetic '+tag
-  await page.goto('/programs')
-  await page.getByLabel('Username').fill('demo.admin')
-  await page.getByLabel('Password').fill(process.env.E2E_DEV_PASSWORD!)
-  await page.getByRole('button', {name:'Sign in'}).click()
+  await signIn(page,'/programs')
   await page.getByRole('button', {name:'New program'}).click()
   await page.getByRole('textbox', {name:'Name *',exact:true}).fill(program)
   await page.getByRole('button', {name:'Create record'}).click()
@@ -18,11 +15,10 @@ test('create a program, associate a board, manage reviews, and restore a deleted
   await page.getByRole('link', {name:'Boards', exact:true}).first().click()
   await page.getByRole('button', {name:'New board'}).click()
   await page.getByRole('dialog').getByRole('textbox', {name:'Board identifier *',exact:true}).fill(identifier)
-  await page.getByRole('combobox', {name:'Schematic RI'}).selectOption({label:'Demo Admin · demo.admin'})
+  await selectPerson(page,'Schematic RI','Demo Admin · demo.admin')
   await fillReviewDates(page)
   const programs = page.getByRole('dialog').locator('.form-field').filter({hasText:/^Programs/})
-  await programs.getByRole('button', {name:'Select people or records'}).click()
-  await programs.getByRole('checkbox', {name:program}).check()
+  await chooseRecords(programs,[program])
   await page.getByRole('button', {name:'Create board'}).click()
   await expect(page.getByRole('heading', {name:identifier})).toBeVisible()
   await page.getByRole('link', {name:program}).click()
@@ -43,9 +39,7 @@ test('create a program, associate a board, manage reviews, and restore a deleted
   await page.setViewportSize({width:390,height:844})
   expect(await summary.evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length)).toBe(1)
   await page.setViewportSize({width:1280,height:720})
-  const history = page.locator('details.collapsible').filter({hasText:'Activity history'})
-  await expect(history).not.toHaveAttribute('open','')
-  await history.locator(':scope > summary').click()
+  const history = await showHistory(page)
   await expect(history.getByRole('region',{name:'Activity log'})).toBeVisible()
   const programPath = new URL(page.url()).pathname
   const programId = Number(programPath.split('/').pop())

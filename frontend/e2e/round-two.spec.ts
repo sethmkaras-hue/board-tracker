@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, signIn, test } from './workflows'
 import { reviews, states } from '../src/fields'
 import { fillReviewDates } from './create-board'
 
@@ -7,10 +7,7 @@ test('board metadata, review chart scope, and compact columns work together',asy
   const tag=String(Date.now()%100000).padStart(5,'0')
   const identifier='SRC'+tag+'K'
   const name='Digital Receiver '+tag
-  await page.goto('/boards')
-  await page.getByLabel('Username').fill('demo.admin')
-  await page.getByLabel('Password').fill(process.env.E2E_DEV_PASSWORD!)
-  await page.getByRole('button',{name:'Sign in'}).click()
+  await signIn(page,'/boards')
   await page.getByRole('button',{name:'New board'}).click()
   const dialog=page.getByRole('dialog')
   await dialog.getByRole('textbox',{name:'Board identifier *',exact:true}).fill(identifier)
