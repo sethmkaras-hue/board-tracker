@@ -5,6 +5,7 @@ import { api, displayDate, show, useData, type Event, type Page, type Person } f
 import { Empty, Failure, Loading, PageHeading, useTracker } from './shared'
 import { Button } from './components/ui/button'
 import { labels } from './fields'
+import { Dropdown } from './dropdown'
 
 export function Timeline({boardId,programId,version}:{boardId?:number;programId?:number;version?:string}) {
   const [page,setPage]=useState(1)
@@ -19,9 +20,9 @@ export function Timeline({boardId,programId,version}:{boardId?:number;programId?
   return <section className="panel record-section separate">
     <details className="collapsible" onToggle={event=>setExpanded(event.currentTarget.open)}>
       <summary><h2>{boardId||programId?'Activity history':'Recorded changes'}</h2><ChevronDown size={16}/></summary>
-    <div className="section-heading activity-actions"><details className="dropdown"><summary><Download size={16}/> Export</summary><div>
+    <div className="section-heading activity-actions"><Dropdown label={<><Download size={16}/> Export</>} closeOnAction>
       {['xlsx','csv'].map(fmt=><a key={fmt} href={'/api/export/activity?'+new URLSearchParams({...Object.fromEntries(scope),fmt})}>{fmt==='xlsx'?'Excel (.xlsx)':'CSV (.csv)'}</a>)}
-    </div></details></div>
+    </Dropdown></div>
     {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="activity-scroll" tabIndex={0} role="region" aria-label="Activity log"><ol className="timeline">
       {data.items.map(event=><li key={event.id}><div className="timeline-title">
         <strong>{labels[event.field]||event.field}</strong><span className="badge">{event.action}</span>
@@ -53,6 +54,42 @@ export function Notifications(){
     </section>):<section className="panel"><Empty>No digests yet. Changes to your assigned boards will appear here after processing.</Empty></section>}
   </>
 }
+type DeletedRecord={id:number;label:string;deleted_at:string;deleted_by:string|null}
+function DeletedRecords({kind}:{kind:'boards'|'programs'}) {
+  const [page,setPage]=useState(1)
+  const [restoring,setRestoring]=useState<number|null>(null)
+  const {toast,refresh}=useTracker()
+  const {data,error,reload}=useData<Page<DeletedRecord>>('/admin/deleted/'+kind+'?page='+page)
+  const singular=kind==='boards'?'board':'program'
+  async function restore(row:DeletedRecord) {
+    if(!window.confirm('Restore '+singular+' '+row.label+'?'))return
+    setRestoring(row.id)
+    try{
+      await api('/'+kind+'/'+row.id+'/lifecycle','POST',{action:'restore'})
+      if(data?.items.length===1&&page>1)setPage(page-1)
+      else reload()
+      if(kind==='programs')refresh()
+      toast(kind==='boards'?'Board restored':'Program restored')
+    } catch(e){toast((e as Error).message)}
+    finally{setRestoring(null)}
+  }
+  return <section className="panel separate">
+    <div className="section-heading"><h2>{kind==='boards'?'Deleted boards':'Deleted programs'}</h2></div>
+    {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?
+      <div className="table-scroll"><table><thead><tr><th>{kind==='boards'?'Board identifier':'Program name'}</th>
+        <th>Deleted at</th><th>Deleted by</th><th>Action</th></tr></thead><tbody>
+        {data.items.map(row=><tr key={row.id}><td><Link to={'/'+kind+'/'+row.id}>{row.label}</Link></td>
+          <td>{displayDate(row.deleted_at)}</td><td>{row.deleted_by||'—'}</td>
+          <td><Button variant="outline" aria-label={'Restore '+row.label} disabled={restoring!==null} onClick={()=>void restore(row)}>Restore</Button></td>
+        </tr>)}
+      </tbody></table></div>:<Empty>No deleted {kind}.</Empty>}
+    {(page>1||(data?.total??0)>25)&&<div className="pagination"><span>Page {page}</span>
+      <Button variant="outline" aria-label={'Previous deleted '+kind+' page'} disabled={page===1} onClick={()=>setPage(page-1)}><ChevronLeft size={16}/></Button>
+      <Button variant="outline" aria-label={'Next deleted '+kind+' page'} disabled={!data||page*25>=data.total} onClick={()=>setPage(page+1)}><ChevronRight size={16}/></Button>
+    </div>}
+  </section>
+}
+
 type SystemStatus={database:string;ldap_configured:boolean;smtp_configured:boolean;backup:string;notification_timezone:string;cycles:{day:string;completed_at:string}[];failures:{id:number;day:string;person_id:number;attempts:number;status:string;error:string}[]}
 export function Admin(){
   const {person,people,refresh,toast}=useTracker()
@@ -62,8 +99,9 @@ export function Admin(){
     if(!window.confirm((row.admin?'Revoke':'Grant')+' administrator access for '+row.username+'?'))return
     try{await api('/admin/people/'+row.id,'PATCH',{grant:!row.admin});refresh();toast('Administrator access updated')}catch(e){setError((e as Error).message)}
   }
-  return <><PageHeading title="Administration" description="Manage access, deleted records, and system operations."
-    action={<Button variant="outline" asChild><Link to="/boards?deleted=true">View deleted boards</Link></Button>}/>
+  return <><PageHeading title="Administration" description="Manage access, deleted records, and system operations."/>
+    <DeletedRecords kind="boards"/>
+    <DeletedRecords kind="programs"/>
     {error&&<Failure message={error}/>}
     {status.error?<Failure message={status.error}/>:!status.data?<Loading/>:<div className="chart-grid">
       <section className="panel record-section"><div className="section-heading"><h2><ShieldCheck size={18}/> System status</h2></div>

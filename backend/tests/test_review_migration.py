@@ -45,7 +45,7 @@ def test_review_window_migration_keeps_meeting_and_existing_audit(migrated_datab
             INSERT INTO reviews (id, board_id, kind, state, date, url)
             VALUES (52, 101, :kind, 'Scheduled', '2024-03-06', 'https://example.test/review')
         """), {"kind": REVIEWS[0]})
-    previous = client.get("/api/activity").json()
+        previous = conn.execute(text("SELECT * FROM audit_events ORDER BY id")).all()
     command.upgrade(migrated_database, "head")
     saved = client.get("/api/boards/101").json()["reviews"][0]
     assert saved["date"] == "2024-03-06"
@@ -53,4 +53,5 @@ def test_review_window_migration_keeps_meeting_and_existing_audit(migrated_datab
     assert saved["review_start_date"] is None
     assert saved["effective_review_start_date"] == "2024-02-28"
     assert saved["assignments"] == []
-    assert client.get("/api/activity").json() == previous
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT * FROM audit_events ORDER BY id")).all() == previous
