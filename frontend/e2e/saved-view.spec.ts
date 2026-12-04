@@ -1,0 +1,20 @@
+import { expect, boardFilter, exportCsv, saveView, searchBoards, setColumn, signIn, sortBoards, test } from './workflows'
+
+test('save and restore a board filter and export the selected view',async ({page})=>{
+  test.skip(process.env.UI_REVIEW_PROFILE!=='small','Run against the isolated small profile.')
+  await signIn(page,'/boards')
+  await searchBoards(page,'Synthetic Receiver')
+  await boardFilter(page,'Active',['Active'])
+  await setColumn(page,'Board Name')
+  await sortBoards(page,'Board identifier')
+  await expect(page).toHaveURL(/sort=-identifier/)
+  await saveView(page,'Synthetic active receivers')
+  await page.goto('/boards')
+  await page.getByRole('button',{name:'Saved views',exact:true}).click()
+  await page.getByRole('button',{name:'Synthetic active receivers',exact:true}).click()
+  await expect(page).toHaveURL(/active=true/)
+  await expect(page).toHaveURL(/sort=-identifier/)
+  const download=await exportCsv(page)
+  expect(download.suggestedFilename()).toBe('boards.csv')
+  expect(await download.failure()).toBeNull()
+})

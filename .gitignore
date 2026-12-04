@@ -15,3 +15,6 @@ deploy/backup.env
 *.dump
 deploy/ldap.env
 deploy/smtp.env
+
+# Isolated browser test artifacts and databases
+/.ui-review/
