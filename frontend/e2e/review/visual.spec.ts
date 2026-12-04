@@ -72,6 +72,21 @@ for(const [width,height] of dimensions)for(const theme of ['dark','light']){
       window.scrollBy(0,-76)
     })
     await capture(page,info,'program-timeline-'+variant)
+
+    await page.goto('/schedule?anchor=2027-06-15&group=program')
+    const schedule=page.getByRole('region',{name:'Engineering review timeline'})
+    await expect(schedule.locator('.schedule-marker').first()).toBeVisible()
+    await expectNoPageOverflow(page)
+    const overlaps=await schedule.locator('.schedule-board-row').evaluateAll(rows=>rows.some(row=>{
+      const markers=Array.from(row.querySelectorAll('.schedule-marker'),element=>element.getBoundingClientRect())
+      return markers.some((a,index)=>markers.slice(index+1).some(b=>a.top<b.bottom&&b.top<a.bottom&&a.left<b.right&&b.left<a.right))
+    }))
+    expect(overlaps).toBe(false)
+    await capture(page,info,'engineering-schedule-'+variant)
+    await page.getByRole('button',{name:'Personnel Workload'}).click()
+    await expect(page.getByRole('region',{name:'Personnel workload heatmap'})).toBeVisible()
+    await expectNoPageOverflow(page)
+    await capture(page,info,'engineering-workload-'+variant)
   })
 
   test(`@review @visual @empty ${variant}`,async ({page},info)=>{
@@ -82,6 +97,9 @@ for(const [width,height] of dimensions)for(const theme of ['dark','light']){
     await signIn(page,'/boards')
     await expect(page.getByText(/No boards match/)).toBeVisible()
     await capture(page,info,'empty-boards-'+variant)
+    await page.goto('/schedule')
+    await expect(page.getByText('No boards match the selected filters.')).toBeVisible()
+    await capture(page,info,'empty-schedule-'+variant)
     if(width===1440){
       let release!:()=>void
       const pending=new Promise<void>(resolve=>{release=resolve})

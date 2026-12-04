@@ -9,7 +9,7 @@ import { UrlInput } from './url-field'
 export type Value = string|number|boolean|number[]|string[]|ReviewAssignmentInput[]|null
 export type Values = Record<string,Value>
 type Choice = {value:string|number; label:string}
-export type Field = {key:string; label?:string; options?:Choice[]; kind?:'many'|'notes'|'boolean'|'number'|'url'|'date'; required?:boolean; numeric?:boolean; help?:string; max?:string; wide?:boolean; render?:(value:Value,onChange:(value:Value)=>void,draft:Values,error?:string)=>ReactNode}
+export type Field = {key:string;optionLimit?:number; label?:string; options?:Choice[]; kind?:'many'|'notes'|'boolean'|'number'|'url'|'date'; required?:boolean; numeric?:boolean; help?:string; max?:string; wide?:boolean; render?:(value:Value,onChange:(value:Value)=>void,draft:Values,error?:string)=>ReactNode}
 export const choices = (values:(number|string)[]):Choice[] => values.map(value=>({value,label:String(value)}))
 export type Edit = {changes:Values;expected:Values;overwrite:boolean}
 
@@ -30,7 +30,8 @@ function Multi({field,value,onChange}:{field:Field;value:Value;onChange:(v:Value
     <Button type="button" variant="outline" aria-expanded={open} onClick={()=>setOpen(!open)}>{selected.length ? field.options?.filter(o=>selected.includes(Number(o.value))).map(o=>o.label).join(', ') : 'Select people or records'}</Button>
     {open && <div className="picker-options">
       <input aria-label={'Search '+(field.label||labels[field.key]||field.key)} placeholder="Search options…" value={term} onChange={e=>setTerm(e.target.value)}/>
-      {matches.length?matches.map(o=><label className="check" key={o.value}><input type="checkbox" checked={selected.includes(Number(o.value))}
+      {field.optionLimit&&matches.length>field.optionLimit&&<small>Showing {field.optionLimit} of {matches.length}. Search to narrow the results.</small>}
+      {matches.length?(field.optionLimit?matches.slice(0,field.optionLimit):matches).map(o=><label className="check" key={o.value}><input type="checkbox" checked={selected.includes(Number(o.value))}
         onChange={e=>onChange(e.target.checked?[...selected,Number(o.value)].sort((a,b)=>a-b):selected.filter(v=>v!==Number(o.value)))}/>{o.label}</label>):<small>No matching options.</small>}
     </div>}
   </div>

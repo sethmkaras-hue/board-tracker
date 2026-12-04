@@ -56,6 +56,13 @@ for(const theme of ['dark','light']){
     await expect(page.getByRole('region',{name:'Program Review Timeline'})).toBeVisible()
     await expectNoPageOverflow(page)
     await audit(page,info,'program-'+theme)
+    await page.setViewportSize({width:1280,height:720})
+    await page.goto('/schedule?anchor=2027-06-15')
+    await expect(page.getByRole('region',{name:'Engineering review timeline'})).toBeVisible()
+    await audit(page,info,'engineering-schedule-'+theme)
+    await page.getByRole('button',{name:'Personnel Workload'}).click()
+    await expect(page.getByRole('region',{name:'Personnel workload heatmap'})).toBeVisible()
+    await audit(page,info,'engineering-workload-'+theme)
   })
 }
 

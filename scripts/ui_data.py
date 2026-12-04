@@ -23,7 +23,12 @@ def seed(profile):
                 ("jordan.lee", "Jordan Lee"), ("taylor.ellis", "Taylor Ellis"), ("avery.kim", "Avery Kim"),
             ])
         ]
-        db.add_all(people)
+        extra_directory = [
+            Person(username=f"synthetic.engineer.{index:04}", display_name=f"Synthetic Engineer {index:04}",
+                   email=f"engineer.{index:04}@example.test", admin=False)
+            for index in range(1, 2001)
+        ] if profile == "stress" else []
+        db.add_all(people + extra_directory)
         db.flush()
         count = PROFILES[profile]
         if not count:
@@ -34,12 +39,13 @@ def seed(profile):
         db.flush()
         for index in range(count):
             identifier = f"SRC{index + 10000:05}"
+            staff = extra_directory[index] if extra_directory else people[index % len(people)]
             board = Board(
                 identifier=identifier, base=identifier,
                 board_name=("Wideband Digital Receiver for Integration and Environmental Qualification"
                             if index == 0 else None if index % 6 == 0 else f"Synthetic Receiver {index + 1:04}"),
                 active=index % 7 != 6, board_type=TYPES[index % len(TYPES)],
-                schematic_ri_id=people[index % len(people)].id,
+                schematic_ri_id=staff.id,
                 layout_ri_id=people[(index + 1) % len(people)].id if index % 3 else None,
                 board_ris=people[1:5] if index % 4 == 0 else people[2:3],
                 programs=([programs[index % len(programs)], programs[(index + 1) % len(programs)]]
