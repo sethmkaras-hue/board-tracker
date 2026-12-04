@@ -1,8 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { type Board, type Review } from './api'
-import { stateColors } from './dashboard'
-import { reviews as reviewKinds, states } from './fields'
+import { reviews as reviewKinds, stateColors, states } from './fields'
 import { allocationCounts, reviewDateLabel } from './review-fields'
 
 function calendarMonth(date: Date, offset: number) {
@@ -41,8 +40,8 @@ function localToday() {
 
 const monthLabel = new Intl.DateTimeFormat('en-US', {month:'short', year:'numeric', timeZone:'UTC'})
 
-type TimelineBoard = Pick<Board, 'id'|'identifier'|'reviews'>
-type TimelineProps = {reviews:Review[]; boards?:never} | {boards:TimelineBoard[]; reviews?:never}
+type TimelineBoard = Pick<Board, 'id'|'identifier'|'reviews'>&Partial<Pick<Board,'board_name'>>
+type TimelineProps = {reviews:Review[]; boardName?:string|null; boards?:never} | {boards:TimelineBoard[]; reviews?:never; boardName?:never}
 type ScheduledReview = Review & {date:string}
 
 function scheduledReviews(reviews:Review[]):ScheduledReview[] {
@@ -62,7 +61,7 @@ export function packMilestones<T extends {left:number;start?:number}>(milestones
   })
 }
 
-export function ReviewTimeline({reviews,boards}:TimelineProps) {
+export function ReviewTimeline({reviews,boards,boardName}:TimelineProps) {
   const headingId=useId()
   const [today,setToday] = useState(localToday)
   useEffect(()=>{
@@ -76,15 +75,15 @@ export function ReviewTimeline({reviews,boards}:TimelineProps) {
   },[])
   const rows=useMemo(()=>boards
     ? [...boards].sort((a,b)=>a.identifier.localeCompare(b.identifier))
-      .map(board=>({id:board.id,identifier:board.identifier,reviews:scheduledReviews(board.reviews)}))
-    : [{id:0,identifier:null,reviews:scheduledReviews(reviews||[])}], [boards,reviews])
+      .map(board=>({id:board.id,identifier:board.identifier,boardName:board.board_name,reviews:scheduledReviews(board.reviews)}))
+    : [{id:0,identifier:null,boardName,reviews:scheduledReviews(reviews||[])}], [boards,reviews,boardName])
   const {ticks,position}=useMemo(()=>timelineScale(today,rows.flatMap(row=>row.reviews.flatMap(review=>[review.effective_review_start_date??review.date,review.date]))),[today,rows])
   const count=rows.reduce((total,row)=>total+row.reviews.length,0)
   const plotWidth=Math.max(550,(ticks.length+1)*96)
   const meetingPosition=(review:ScheduledReview)=>position(new Date(review.date))
   const startPosition=(review:ScheduledReview)=>position(new Date(review.effective_review_start_date??review.date))
 
-  function windowMarker(review:ScheduledReview,identifier:string|null,lane=0) {
+  function windowMarker(review:ScheduledReview,identifier:string|null,lane=0, boardName?:string|null) {
     const left=meetingPosition(review)
     const start=startPosition(review)
     const date=reviewDateLabel(review.date)
@@ -93,7 +92,7 @@ export function ReviewTimeline({reviews,boards}:TimelineProps) {
     const assignments=review.assignments
     const allocation=allocationCounts(assignments)
     const reviewers=assignments.length?assignments.map(item=>item.reviewer_name+' · '+item.allocation_status).join(', '):'No reviewers assigned'
-    const label=[identifier,review.kind,'Start '+startDate+' ('+mode+')','Meeting '+date,review.state,allocation,reviewers].filter(Boolean).join(' · ')
+    const label=[identifier,review.kind,'Start '+startDate+' ('+mode+')','Meeting '+date,review.state,allocation,reviewers,boardName].filter(Boolean).join(' · ')
     return <div key={review.id}>
       <span className={'review-window'+(review.review_start_date?' manual':'')} aria-hidden="true" title={label}
         style={{left:start+'%',width:(left-start)+'%',top:identifier?lane*28+17:undefined,backgroundColor:stateColors[review.state]}}/>
@@ -123,20 +122,20 @@ export function ReviewTimeline({reviews,boards}:TimelineProps) {
           </div>
           {rows.map(row=>{
             if(!row.identifier)return row.reviews.map(review=><div className="review-lane" key={review.id}>
-              {windowMarker(review,null)}
+              {windowMarker(review,null,0,row.boardName)}
             </div>)
             const markers=packMilestones(row.reviews.map(review=>({review,left:meetingPosition(review),start:startPosition(review)})),28/plotWidth*100)
             const height=34+28*(markers.reduce((max,marker)=>Math.max(max,marker.lane),0))
             return <div className="program-review-row" key={row.id} style={{height}}>
-              <div className="program-review-board"><Link to={'/boards/'+row.id}>{row.identifier}</Link></div>
-              {markers.length?markers.map(({review,lane})=>windowMarker(review,row.identifier,lane)):
+              <div className="program-review-board"><Link to={'/boards/'+row.id} title={row.boardName||undefined}>{row.identifier}</Link>{row.boardName&&<small className="secondary-board-name">{row.boardName}</small>}</div>
+              {markers.length?markers.map(({review,lane})=>windowMarker(review,row.identifier,lane,row.boardName)):
                 <span className="program-review-undated muted">No review dates</span>}
             </div>
           })}
         </div>
       </div>
     </div>
-    {boards && count>0&&<ul className="program-review-legend" aria-label="Review states">{states.map(state=>
+    {count>0&&<ul className="program-review-legend" aria-label="Review states">{states.map(state=>
       <li key={state}><span className="review-dot" style={{background:stateColors[state]}}/>{state}</li>
     )}</ul>}
     {count>0&&<ul className="program-review-legend" aria-label="Review window key">

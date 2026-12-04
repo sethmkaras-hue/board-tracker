@@ -38,12 +38,14 @@ class Input(BaseModel):
 
 class BoardFields(Input):
     identifier: Identifier | None = None
+    board_name: Annotated[str, Field(max_length=128)] | None = None
     active: bool | None = None
     schematic_ri_id: PersonId | None = None
     layout_ri_id: PersonId | None = None
     board_ri_ids: list[PersonId] | None = None
     program_ids: list[PersonId] | None = None
     board_type: Literal[TYPES] | None = None
+    board_types: list[Literal[TYPES]] | None = None
     complexity: Literal[LEVELS] | None = None
     reuse_level: Literal[LEVELS] | None = None
     maturity: Annotated[StrictInt, Field(ge=1, le=4)] | None = None
@@ -52,8 +54,20 @@ class BoardFields(Input):
     components_status: Literal[CHECKS] | None = None
     aras_board_url: DocumentUrl | None = None
     aras_export_url: DocumentUrl | None = None
+    export_classification_complete: bool | None = None
+    unit_test_procedure_url: DocumentUrl | None = None
     overview_url: DocumentUrl | None = None
     notes: Notes | None = None
+
+    @field_validator("board_name", mode="before")
+    @classmethod
+    def normalize_board_name(cls, value):
+        return value.strip() or None if isinstance(value, str) else value
+
+    @field_validator("board_types")
+    @classmethod
+    def normalize_board_types(cls, value):
+        return [kind for kind in TYPES if kind in value] if value is not None else None
 
     @field_validator("notes")
     @classmethod
@@ -64,7 +78,10 @@ class BoardFields(Input):
 
     @model_validator(mode="after")
     def required_when_present(self):
-        for field in ("identifier", "active", "schematic_ri_id", "board_ri_ids", "program_ids"):
+        if {"board_type", "board_types"} <= self.model_fields_set:
+            raise ValueError("Provide either board_type or board_types")
+        for field in ("identifier", "active", "schematic_ri_id", "board_ri_ids", "program_ids",
+                      "board_types", "export_classification_complete"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self

@@ -1,19 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { flexRender, functionalUpdate, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from '@tanstack/react-table'
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CircuitBoard, Download, ExternalLink, Filter, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { flexRender, functionalUpdate, getCoreRowModel, useReactTable, type VisibilityState } from '@tanstack/react-table'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Download, Filter, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { api, browserTimezone, displayDate, show, useData, type Board, type Page, type Parent, type Person, type Program, type Review, type Metrics } from './api'
-import { Empty, Failure, Loading, PageHeading, useTracker } from './shared'
+import { Empty, Failure, Loading, PageHeading, ScopeControl, usePreference, useTracker } from './shared'
 import { Button } from './components/ui/button'
 import { Badge, BarChart, Recent } from './dashboard'
-import { checks, labels, levels, reviews, states, tools, types } from './fields'
+import { checks, labels, levels, reviews, stateColors, states, tools, types } from './fields'
 import { choices, Editor, Modal, type Edit, type Field, type FieldGroup, type Values, type Value } from './forms'
 import { Timeline } from './operations'
 import { Dropdown } from './dropdown'
 import { reviewFields, reviewReadout } from './review-fields'
 import { ReviewTimeline } from './review-timeline'
+import { BoardTypeField } from './board-type-field'
+import { boardColumns, columnGroups, columnVisibility } from './board-columns'
+import { DocumentLink } from './url-field'
 
-const boardKeys=['identifier','active','schematic_ri_id','layout_ri_id','board_ri_ids','program_ids','board_type','complexity','reuse_level','maturity','schematic_tool','layout_tool','components_status','aras_board_url','aras_export_url','overview_url','notes']
+const boardKeys=['identifier','board_name','active','schematic_ri_id','layout_ri_id','board_ri_ids','program_ids','board_types','complexity','reuse_level','maturity','schematic_tool','layout_tool','components_status','aras_board_url','aras_export_url','overview_url','unit_test_procedure_url','export_classification_complete','notes']
 const programKeys=['name','manager_ids','deputy_ids','epm_id','notes']
 const parentsFields:Field[]=[{key:'name',required:true},{key:'quantity',required:true,kind:'number'},{key:'url',kind:'url'},{key:'notes',kind:'notes'}]
 function selectValues(record:object, keys:string[]):Values {
@@ -22,14 +25,17 @@ function selectValues(record:object, keys:string[]):Values {
 function useFields() {
   const {people,programs}=useTracker()
   const directory=people.map(p=>({value:p.id,label:p.display_name+' · '+p.username}))
-  const identity:Field[]=[{key:'identifier',required:true,help:'Format SRC00123 with an optional uppercase revision letter.'},{key:'active',kind:'boolean'}]
+  const identity:Field[]=[{key:'identifier',required:true,help:'Format SRC00123 with an optional uppercase revision letter.'},{key:'board_name'},{key:'active',kind:'boolean'}]
   const ownership:Field[]=[{key:'schematic_ri_id',required:true,options:directory},{key:'layout_ri_id',options:directory},{key:'board_ri_ids',kind:'many',options:directory}]
   const classification:Field[]=[
-    {key:'board_type',options:choices(types)},{key:'complexity',options:choices(levels)},{key:'reuse_level',options:choices(levels)},
+    {key:'board_types',wide:true,render:(value,onChange)=><BoardTypeField value={value} onChange={onChange}/>},{key:'complexity',options:choices(levels)},{key:'reuse_level',options:choices(levels)},
     {key:'maturity',options:choices([1,2,3,4]),numeric:true},{key:'schematic_tool',options:choices(tools)},
     {key:'layout_tool',options:choices(tools)},{key:'components_status',options:choices(checks)},
   ]
-  const docs:Field[]=['aras_board_url','aras_export_url','overview_url'].map(key=>({key,kind:'url'}))
+  const docs:Field[]=[
+    ...['aras_board_url','unit_test_procedure_url','overview_url'].map(key=>({key,kind:'url' as const})),
+    {key:'export_classification_complete',kind:'boolean',help:'Tracks user-confirmed completion of the official classification process.'},
+  ]
   const programLink:Field={key:'program_ids',kind:'many',options:programs.map(p=>({value:p.id,label:p.name}))}
   const notes:Field={key:'notes',kind:'notes',help:'UTF-8 capacity'}
   const program:Field[]=[{key:'name',required:true},{key:'manager_ids',kind:'many',options:directory},{key:'deputy_ids',kind:'many',options:directory},{key:'epm_id',options:directory},{key:'notes',kind:'notes'}]
@@ -52,7 +58,7 @@ export function BoardCreate({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void
   const initial=Object.fromEntries(reviews.map(kind=>[kind+'.state','Not Started']))
   return <Modal title="New board" onClose={()=>{if(window.confirm('Close the new board form?'))onClose()}}>
     <p className="muted create-guidance">Fields marked * are required.</p>
-    <Editor groups={groups} initial={{...initial,active:true}} creating submitLabel="Create board" onCancel={onClose} onSave={async ({changes})=>{
+    <Editor groups={groups} initial={{...initial,active:true,export_classification_complete:false}} creating submitLabel="Create board" onCancel={onClose} onSave={async ({changes})=>{
       const boardFields=Object.fromEntries(Object.entries(changes).filter(([key])=>!key.includes('.')))
       const reviewData=Object.fromEntries(reviews.map(kind=>[kind,{
         date:changes[kind+'.date'],state:changes[kind+'.state'],url:changes[kind+'.url']??null,
@@ -65,24 +71,15 @@ export function BoardCreate({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void
 }
 
 export function Boards() {
-  const {person,people,programs,toast}=useTracker()
+  const {people,programs,toast}=useTracker()
   const timezone=browserTimezone()
   const [params,setParams]=useSearchParams()
   const q=params.get('q')||''
   const [term,setTerm]=useState(q)
   const [save,setSave]=useState(false)
   const [saveError,setSaveError]=useState('')
-  const columnPreference='boards.columns.'+person.id
-  const [visible,setVisible]=useState<VisibilityState>(()=>{
-    const defaults={created_at:false,layout_ri_id:false}
-    try {
-      const stored:unknown=JSON.parse(localStorage.getItem(columnPreference)||'null')
-      if(stored&&typeof stored==='object'){
-        return {...defaults,...Object.fromEntries(Object.entries(stored).filter(([,value])=>typeof value==='boolean'))}
-      }
-    } catch { /* Keep the defaults when storage is unavailable. */ }
-    return defaults
-  })
+  const [visible,setVisible]=usePreference<VisibilityState>('boards.columns',columnVisibility(null),columnVisibility)
+  const [comfortable,setComfortable]=usePreference('boards.comfortable',false,value=>value===true)
   const query=new URLSearchParams(params)
   query.delete('new')
   if(!query.has('tz'))query.set('tz',timezone)
@@ -108,26 +105,13 @@ export function Boards() {
       return next
     })
   }
-  const columns:ColumnDef<Board>[]=[
-    {accessorKey:'identifier',header:'Board identifier',cell:({row})=><Link className="board-link" to={'/boards/'+row.original.id}><CircuitBoard size={16}/>{row.original.identifier}</Link>},
-    {accessorKey:'active',header:'Status',cell:({row})=><Badge active={row.original.active}/>},
-    {accessorKey:'board_type',header:'Type',cell:({getValue})=>show(getValue())},
-    {accessorKey:'schematic_ri_id',header:'Schematic RI',enableSorting:false,cell:({row})=>name(people,row.original.schematic_ri_id)},
-    {accessorKey:'layout_ri_id',header:'Layout RI',cell:({row})=>name(people,row.original.layout_ri_id)},
-    {accessorKey:'complexity',header:'Complexity',cell:({getValue})=>show(getValue())},
-    {accessorKey:'maturity',header:'Maturity',cell:({getValue})=>getValue()===0?'0 (legacy)':show(getValue())},
-    ...(['created_at','updated_at'] as const).map(key=>({accessorKey:key,header:labels[key],cell:({row}:{row:{original:Board}})=>displayDate(row.original[key])})),
-  ]
+  const columns=boardColumns(people)
   const sort=params.get('sort')||'identifier'
   const page=Number(params.get('page')||1)
   const table=useReactTable({data:data?.items||[],columns,getCoreRowModel:getCoreRowModel(),manualSorting:true,manualPagination:true,
-    state:{columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:update=>{
-      const next=functionalUpdate(update,visible)
-      setVisible(next)
-      try {localStorage.setItem(columnPreference,JSON.stringify(next))}
-      catch { /* Column selection still works without browser storage. */ }
-    }})
-  const selections:Field[]=[{key:'active',options:[{value:'true',label:'Active'},{value:'false',label:'Inactive'}]},...fields.ownership,...fields.classification,
+    state:{columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:update=>setVisible(functionalUpdate(update,visible))})
+  const selections:Field[]=[{key:'active',options:[{value:'true',label:'Active'},{value:'false',label:'Inactive'}]},...fields.ownership,{key:'board_type',options:choices(types)},...fields.classification.slice(1),
+    {key:'export_classification_complete',options:[{value:'true',label:'Complete'},{value:'false',label:'Not Complete'}]},
     {key:'program_ids',options:programs.map(p=>({value:p.id,label:p.name}))},{key:'review_kind',options:choices(reviews)},
     {key:'review_state',options:choices(states)},{key:'verification',options:choices(states)},
     {key:'parent',options:choices([...new Set([...(parentOptions.data||[]),...params.getAll('parent')])])}]
@@ -142,7 +126,7 @@ export function Boards() {
     {params.has('new')&&<BoardCreate onClose={()=>change('new',[])} onSaved={reload}/>}
     <section className="panel">
       <div className="toolbar">
-        <label className="search-field"><Search size={16}/><input aria-label="Board identifier search" placeholder="Search by board identifier" value={term} onChange={e=>setTerm(e.target.value)}/></label>
+        <label className="search-field"><Search size={16}/><input aria-label="Board identifier or name search" placeholder="Search identifier or name" value={term} onChange={e=>setTerm(e.target.value)}/></label>
         <Dropdown label={<><Filter size={15}/> Filters{filterCount?' ('+filterCount+')':''}</>} wide>
           <div className="filters">
             <div className="form-grid">
@@ -160,7 +144,14 @@ export function Boards() {
           </div>
         </Dropdown>
         <Dropdown label={<>Columns <ChevronDown size={14}/></>}>
-          {table.getAllLeafColumns().map(c=><label className="check" key={c.id}><input type="checkbox" checked={c.getIsVisible()} onChange={c.getToggleVisibilityHandler()}/>{String(c.columnDef.header)}</label>)}
+          <label className="density-choice">Table density<select value={comfortable?'comfortable':'compact'} onChange={event=>setComfortable(event.target.value==='comfortable')}>
+            <option value="compact">Compact</option><option value="comfortable">Comfortable</option>
+          </select></label>
+          {columnGroups.map(group=><fieldset key={group.name} className="column-group"><legend>{group.name}</legend>
+            {group.ids.map(id=>{const column=table.getColumn(id)!;return <label className="check" key={id}>
+              <input type="checkbox" checked={column.getIsVisible()} onChange={column.getToggleVisibilityHandler()}/>{String(column.columnDef.header)}
+            </label>})}
+          </fieldset>)}
         </Dropdown>
         <Dropdown label={<><Download size={15}/> Export</>} closeOnAction>
           {['xlsx','csv'].map(fmt=><a key={fmt} href={'/api/export/boards?'+query+'&fmt='+fmt}>{fmt==='xlsx'?'Excel (.xlsx)':'CSV (.csv)'}</a>)}
@@ -176,10 +167,10 @@ export function Boards() {
         try{await api('/views','POST',{name:form.get('name'),query:saved.toString()});views.reload();setSave(false);toast('View saved')}catch(e){setSaveError((e as Error).message)}
       }}>{saveError&&<Failure message={saveError}/>}<label>View name<input name="name" maxLength={120} required/></label><div className="form-actions"><Button>Save view</Button></div></form></Modal>}
       {(q||filterCount>0)&&<div className="filter-summary"><span>{filterCount} filter values applied</span><Button variant="ghost" onClick={()=>{setTerm('');setParams({})}}>Clear all filters</Button></div>}
-      {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="table-scroll"><table>
-        <thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th key={h.id} aria-sort={h.column.getIsSorted()==='asc'?'ascending':h.column.getIsSorted()==='desc'?'descending':undefined}>
+      {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="table-scroll" tabIndex={0} aria-label="Boards table"><table className={'boards-table'+(comfortable?' comfortable':' compact')}>
+        <thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th key={h.id} data-column={h.id} aria-sort={h.column.getIsSorted()==='asc'?'ascending':h.column.getIsSorted()==='desc'?'descending':undefined}>
           {h.column.getCanSort()?<button className="sort" onClick={()=>change('sort',[sort===h.column.id?'-'+h.column.id:h.column.id])}>{flexRender(h.column.columnDef.header,h.getContext())}{h.column.getIsSorted()==='asc'?<ArrowUp size={13}/>:h.column.getIsSorted()==='desc'?<ArrowDown size={13}/>:null}</button>:flexRender(h.column.columnDef.header,h.getContext())}</th>)}</tr>)}</thead>
-        <tbody>{table.getRowModel().rows.map(row=><tr key={row.original.id}>{row.getVisibleCells().map(c=><td key={c.id}>{flexRender(c.column.columnDef.cell,c.getContext())}</td>)}</tr>)}</tbody>
+        <tbody>{table.getRowModel().rows.map(row=><tr key={row.original.id}>{row.getVisibleCells().map(c=><td key={c.id} data-column={c.column.id}>{flexRender(c.column.columnDef.cell,c.getContext())}</td>)}</tr>)}</tbody>
       </table></div>:<Empty>No boards match this view. Try clearing the filters or creating a board.</Empty>}
       {data&&<div className="pagination"><span>{data.total} {data.total===1?'board':'boards'} · Page {page} of {Math.max(1,Math.ceil(data.total/25))}</span>
         <Button variant="outline" aria-label="Previous page" disabled={page<=1} onClick={()=>change('page',[String(page-1)])}><ChevronLeft size={17}/></Button>
@@ -189,7 +180,7 @@ export function Boards() {
   </>
 }
 
-function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue}:{title:string;fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode}) {
+function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue,footer}:{title:string;fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode;footer?:ReactNode}) {
   const [editing,setEditing]=useState(false)
   const {people,programs}=useTracker()
   const values=selectValues(record,fields.map(f=>f.key))
@@ -197,14 +188,17 @@ function RecordSection({title,fields,record,save,readOnly=false,collapsible=fals
     if(key==='program_ids'&&Array.isArray(value)&&value.length)return (value as number[]).map(id=><Link key={id} to={'/programs/'+id}>{programs.find(p=>p.id===id)?.name||id}</Link>)
     if(key.endsWith('_id'))return name(people,value as number|null)
     if(key.endsWith('_ids')&&Array.isArray(value))return (value as number[]).map(id=>name(people,id)).join(', ')||'—'
-    if((key.endsWith('_url')||key==='url')&&typeof value==='string'&&/^https?:\/\//i.test(value))return <a href={value} target="_blank" rel="noreferrer">Open link <ExternalLink size={13}/></a>
+    if(key.endsWith('_url')||key==='url')return <DocumentLink value={typeof value==='string'?value:null}
+      label={key==='url'?(reviews.includes(title)?'Open review documentation':'Open parent system in ARAS'):
+        key==='aras_board_url'?'Open ARAS board':key==='unit_test_procedure_url'?'Open test procedure':'Open functional overview'}/>
+    if(key==='export_classification_complete')return value?'Complete':'Not Complete'
     if(key==='maturity'&&value===0)return '0 (legacy)'
     if(key==='active')return <Badge active={!!value}/>
     return show(value)
   }
   const editButton=!editing&&!readOnly&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={15}/> Edit</Button>
   const content=editing?<Editor fields={fields} initial={values} onCancel={()=>setEditing(false)} onSave={async e=>{await save(e);setEditing(false)}}/>:
-    <dl>{Object.entries(values).map(([key,value])=><div className={key==='notes'||fields.find(field=>field.key===key)?.wide?'wide':''} key={key}><dt>{fields.find(field=>field.key===key)?.label||labels[key]||key}</dt><dd>{renderValue?.(key)??render(key,value)}</dd></div>)}</dl>
+    <><dl>{Object.entries(values).map(([key,value])=><div className={key==='notes'||fields.find(field=>field.key===key)?.wide?'wide':''} key={key}><dt>{fields.find(field=>field.key===key)?.label||labels[key]||key}</dt><dd>{renderValue?.(key)??render(key,value)}</dd></div>)}</dl>{footer}</>
   return <section className="panel record-section">
     {collapsible?<details className="collapsible"><summary><h2>{title}</h2><ChevronDown size={16}/></summary>
       {editButton&&<div className="collapsible-actions">{editButton}</div>}{content}
@@ -234,14 +228,15 @@ export function BoardDetail() {
   ]
   return <>
     <Link className="back" to="/boards"><ArrowLeft size={15}/> Boards</Link>
-    <PageHeading title={board.identifier} description={'Last modified '+displayDate(board.updated_at)+' by '+name(people,board.updated_by)}
+    <PageHeading title={board.identifier} description={[board.board_name,'Last modified '+displayDate(board.updated_at)+' by '+name(people,board.updated_by)].filter(Boolean).join(' · ')}
       action={<div className="header-actions">{locked?<span className="badge inactive">Deleted</span>:<Badge active={board.active}/>}
         {person.admin&&<Button variant={locked?'outline':'danger'} onClick={()=>confirmAction('/lifecycle','POST',locked?'Restore board '+board.identifier+'?':'Delete board '+board.identifier+'?',{action:locked?'restore':'delete'})}>{locked?'Restore board':'Delete board'}</Button>}</div>}/>
     <div className="record-meta">Created {displayDate(board.created_at)} by {name(people,board.created_by)}
       {!!board.revisions?.length&&<> · Related revisions {board.revisions.map(r=><Link key={r.id} to={'/boards/'+r.id}>{r.identifier}</Link>)}</>}
     </div>
-    <ReviewTimeline reviews={board.reviews}/>
-    <div className="chart-grid">{sections.map(([title,sectionFields])=><RecordSection title={title} fields={sectionFields} record={selectValues(board,boardKeys)} save={e=>persist('','PATCH',e)} readOnly={locked} key={title}/>)}</div>
+    <ReviewTimeline reviews={board.reviews} boardName={board.board_name}/>
+    <div className="chart-grid">{sections.map(([title,sectionFields])=><RecordSection title={title} fields={sectionFields} record={selectValues(board,boardKeys)} save={e=>persist('','PATCH',e)} readOnly={locked} key={title}
+      footer={title==='Design documentation'&&board.aras_export_url?<dl><div><dt>Legacy ARAS export classification</dt><dd><DocumentLink value={board.aras_export_url} label="Open legacy classification link"/></dd></div></dl>:undefined}/>)}</div>
     <section className="panel record-section separate"><div className="section-heading"><h2>Parent systems</h2>{!locked&&<Button variant="outline" onClick={()=>setParent(true)}><Plus size={15}/> Add parent system</Button>}</div>
       {parent&&<Editor fields={parentsFields} initial={{quantity:0}} creating onCancel={()=>setParent(false)} onSave={async e=>{await persist('/parents','POST',e.changes);setParent(false)}}/>}
       {board.parents.length?<div className="chart-grid">{board.parents.map((p:Parent)=><div key={p.id}>
@@ -281,6 +276,9 @@ export function ProgramDetail() {
   const {program}=useFields()
   const {person,toast,refresh}=useTracker()
   const [changing,setChanging]=useState(false)
+  const [includeInactive,setIncludeInactive]=usePreference('program.'+id+'.includeInactive',false,value=>value===true)
+  const all=useData<Metrics>(includeInactive?'/programs/'+id+'/metrics?include_inactive=true':null,30_000)
+  const metrics=includeInactive?all.data:data?.metrics
   if(!data)return error?<Failure message={error}/>:<Loading/>
   const locked=!!data.deleted_at
   const count=data.association_count
@@ -305,14 +303,15 @@ export function ProgramDetail() {
       </div>}/>
     {error&&<Failure message={error}/>}
     <section className="panel record-section"><div className="section-heading"><h2>Associated boards</h2></div>
-      {data.boards.length?<ul className="board-list">{data.boards.map(b=><li key={b.id}><Link to={'/boards/'+b.id}>{b.identifier}</Link><Badge active={b.active}/></li>)}</ul>:<Empty>No boards are associated with this program.</Empty>}
+      {data.boards.length?<ul className="board-list">{data.boards.map(b=><li key={b.id}><Link to={'/boards/'+b.id}>{b.identifier}</Link>{b.board_name&&<span className="muted">{b.board_name}</span>}<Badge active={b.active}/></li>)}</ul>:<Empty>No boards are associated with this program.</Empty>}
     </section>
     <ReviewTimeline boards={data.boards}/>
-    {!locked&&<div className="program-summary separate" aria-label="Program summary" role="region">
-      <BarChart title="Board Maturity Distribution" items={data.metrics.maturity} filter="maturity" scope={data.id}/>
-      <BarChart title="Verification States" items={data.metrics.verification} filter="verification" state scope={data.id}/>
-      <BarChart title="Review States" items={data.metrics.reviews} filter="review_state" state scope={data.id}/>
-    </div>}
+    {!locked&&<><ScopeControl includeInactive={includeInactive} onChange={setIncludeInactive}/>
+    {includeInactive&&all.error?<Failure message={all.error}/>:!metrics?<Loading/>:<div className="program-summary separate" aria-label="Program summary" role="region">
+      <BarChart title="Board Maturity Distribution" items={metrics.maturity} filter="maturity" scope={data.id} activeOnly={!includeInactive}/>
+      <BarChart title="Verification States" items={metrics.verification} filter="verification" state scope={data.id} activeOnly={!includeInactive}/>
+      <BarChart title="Review States" items={metrics.reviews} filter="review_state" state scope={data.id} activeOnly={!includeInactive}/>
+    </div>}</>}
     <div className="separate"><RecordSection collapsible readOnly={locked} key={id} title="Program details" fields={program} record={selectValues(data,programKeys)} save={async edit=>{
       await api('/programs/'+id,'PATCH',edit);toast('Program updated');reload();refresh()
     }}/></div>

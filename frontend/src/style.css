@@ -182,3 +182,33 @@ label,.form-field{display:grid;gap:6px;font-weight:600;color:var(--text)}
 .review-meeting{background:var(--accent);box-shadow:0 0 0 1px var(--ink)}
 .window-key{width:24px;height:8px;border-radius:4px;background:var(--accent)}
 @media(max-width:480px){.reviewer-allocations>div{grid-template-columns:1fr;gap:4px}}
+
+.chart-scope{margin-top:10px;padding-inline:0;flex-wrap:wrap}
+.bar-label{display:flex;align-items:center;gap:5px;min-width:0;overflow-wrap:anywhere}
+.state-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.type-chart-note{font-size:11px;margin:8px 0 0}
+.secondary-board-name{display:block;max-width:185px;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:11px}
+.filter-state-key{display:flex;flex-wrap:wrap;gap:4px 8px;list-style:none;margin:6px 0 0;padding:0;font-size:10px}
+.filter-state-key li{display:inline-flex;align-items:center;gap:4px}
+.dropdown-panel:has(.column-group){max-height:min(460px,var(--dropdown-max-height))}
+.column-group{min-width:0;border:0;border-top:1px solid var(--line);padding:4px;margin:4px 0}
+.column-group legend{font-size:11px;font-weight:700;color:var(--muted)}
+.column-group label{font-size:12px;padding:4px}
+.density-choice{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.boards-table.compact th,.boards-table.compact td{padding:6px 9px}
+.boards-table.compact .badge{padding:2px 6px}
+.boards-table th,.boards-table td{max-width:230px}
+.boards-table th{white-space:normal;line-height:1.25}
+.boards-table th .sort{text-align:left}
+.boards-table [data-column=identifier]{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:1px 0 var(--line);white-space:nowrap}
+.boards-table th[data-column=identifier],.boards-table tr:hover td[data-column=identifier]{background:var(--fill)}
+.board-cell-text{display:block;max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.classification-field{min-width:0;margin:0;padding:0;border:0}
+.classification-field legend{font-weight:650}
+.classification-field p{font-size:12px;color:var(--muted);margin:6px 0}
+.classification-field summary{cursor:pointer}
+.classification-picker{border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+.classification-option{display:flex;align-items:flex-start;gap:8px;padding:6px 2px;font-size:12px}
+.classification-option small{display:block;color:var(--muted)}
+.classification-examples{font-size:12px;color:var(--muted);margin-top:6px}
+.document-link{display:inline-flex;align-items:center;gap:4px}

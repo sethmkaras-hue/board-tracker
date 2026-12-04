@@ -39,7 +39,7 @@ test('sign in, create a board, edit notes, and filter the board list', async ({ 
   const review = page.locator('section.record-section').filter({
     has:page.getByRole('heading', {name:'Functional Overview Review', exact:true}),
   }).last()
-  const link = review.getByRole('link', {name:'Open link'})
+  const link = review.getByRole('link', {name:/Open review documentation/})
   await expect(link).toHaveAttribute('href','https://example.test/review')
   await expect(link).toHaveAttribute('target','_blank')
   await review.getByRole('button', {name:'Edit'}).click()
@@ -81,7 +81,7 @@ test('sign in, create a board, edit notes, and filter the board list', async ({ 
   await overview.getByRole('button', { name: 'Save changes' }).click()
   await expect(overview.getByText('Playwright verification notes')).toBeVisible()
   await page.getByRole('link', { name: 'Boards', exact: true }).last().click()
-  await page.getByRole('textbox', { name: 'Board identifier search' }).fill(identifier)
+  await page.getByRole('textbox', { name: 'Board identifier or name search' }).fill(identifier)
   await expect(page.getByRole('link', { name: identifier })).toBeVisible()
   await expect(page).toHaveURL(new RegExp('q='+identifier))
 })
@@ -121,7 +121,8 @@ test('toolbar popovers dismiss consistently and preserve column selection', asyn
   await columns.focus()
   await columns.press('Enter')
   await page.keyboard.press('Tab')
-  await expect(popover.locator('input:focus')).toHaveCount(1)
+  await expect(page.getByLabel('Table density')).toBeFocused()
+  await page.getByLabel('Table density').selectOption('comfortable')
   await layout.check()
   await expect(layout).toBeFocused()
   await expect(popover).toHaveCount(1)
@@ -151,6 +152,7 @@ test('toolbar popovers dismiss consistently and preserve column selection', asyn
   await expect(popover).toHaveCount(0)
 
   await page.reload()
+  await expect(page.locator('.boards-table')).toHaveClass(/comfortable/)
   await expect(page.getByRole('columnheader',{name:'Layout RI'})).toBeVisible()
   await page.getByRole('button',{name:'Layout RI',exact:true}).click()
   await expect(page).toHaveURL(/sort=layout_ri_id/)

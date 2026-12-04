@@ -11,16 +11,16 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Respo
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from starlette.datastructures import QueryParams
 
 from .auth import admin, authenticate, enabled, home_auth, limit_login, session, session_token_hash, user, validate_config
 from .db import database, lock_writes, now
-from .models import Audit, Board, Digest, DigestCycle, ParentSystem, Person, Program, Review, SavedView, SessionRecord, Setting, board_programs
+from .models import Audit, Board, BoardAdditionalType, Digest, DigestCycle, ParentSystem, Person, Program, Review, SavedView, SessionRecord, Setting, board_programs
 from .schema import BoardCreate, BoardFields, Edit, Input, ParentFields, ProgramFields, REVIEWS, ReviewFields
 from .service import (REVIEW_PLANNING_ENTITY, apply_board, apply_review_assignments, assignment_values, audit, board_data,
-                      board_query, columns, commit, conflict, describe, export, get, get_board, json_value, program_data,
+                      board_list_date, board_query, columns, commit, conflict, describe, export, get, get_board, json_value, program_data,
                       recipients, references, touch)
 
 log = logging.getLogger(__name__)
@@ -129,12 +129,25 @@ def parent_options(actor=Depends(user), db=Depends(database)):
     return list(db.scalars(query.where(Board.deleted_at.is_(None)).distinct().order_by(ParentSystem.name)))
 
 
+def board_list_data(board, today):
+    record = board_data(board)
+    upcoming = min(
+        (review for review in record["reviews"]
+         if review["date"] and review["date"] >= today and review["state"] != "Complete"),
+        key=lambda review: (review["date"], REVIEWS.index(review["kind"])),
+        default=None,
+    )
+    return dict(record, next_review=upcoming["kind"] if upcoming else None,
+                next_review_date=upcoming["date"] if upcoming else None)
+
+
 @app.get("/api/boards")
 def list_boards(request: Request, page: int = Query(1, ge=1), limit: int = Query(25, ge=1, le=100),
                 actor=Depends(user), db=Depends(database)):
     statement = board_query(request.query_params, actor)
     total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
-    return {"total": total, "items": [board_data(row) for row in db.scalars(statement.offset((page-1)*limit).limit(limit))]}
+    today = board_list_date(request.query_params)
+    return {"total": total, "items": [board_list_data(row, today) for row in db.scalars(statement.offset((page-1)*limit).limit(limit))]}
 
 
 @app.post("/api/boards", status_code=201)
@@ -345,14 +358,28 @@ def program_lifecycle(program_id: int, action: Literal["delete", "restore"] = Bo
     return program_data(row)
 
 
+def program_board_ids(program_id):
+    return select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == program_id))
+
+
 @app.get("/api/programs/{program_id:int}")
-def program_detail(program_id: int, actor=Depends(user), db=Depends(database)):
+def program_detail(program_id: int, include_inactive: bool = False, actor=Depends(user), db=Depends(database)):
     row = get_program(db, program_id, actor)
-    board_ids = select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == row.id))
+    board_ids = program_board_ids(row.id)
     boards = db.scalars(select(Board).where(Board.id.in_(board_ids)).order_by(Board.updated_at.desc(), Board.id))
     association_count = db.scalar(select(func.count()).select_from(board_programs).where(board_programs.c.member_id == row.id))
+    chart_ids = board_ids if include_inactive else board_ids.where(Board.active.is_(True))
     return dict(program_data(row), boards=[board_data(board) for board in boards],
-                association_count=association_count, metrics=distributions(db, board_ids))
+                association_count=association_count, metrics=distributions(db, chart_ids))
+
+
+@app.get("/api/programs/{program_id:int}/metrics")
+def program_metrics(program_id: int, include_inactive: bool = False, actor=Depends(user), db=Depends(database)):
+    get_program(db, program_id, actor)
+    board_ids = program_board_ids(program_id)
+    if not include_inactive:
+        board_ids = board_ids.where(Board.active.is_(True))
+    return distributions(db, board_ids)
 
 
 @app.get("/api/admin/deleted/{kind}")
@@ -379,8 +406,12 @@ def distributions(db, board_ids):
             select(column, func.count()).where(*conditions).group_by(column).order_by(func.count().desc(), column)
         )}
 
+    classifications = union_all(
+        select(Board.board_type).where(Board.id.in_(board_ids)),
+        select(BoardAdditionalType.board_type).where(BoardAdditionalType.board_id.in_(board_ids)),
+    ).subquery()
     return {
-        "types": count_by(Board.board_type, Board.id.in_(board_ids)),
+        "types": count_by(classifications.c.board_type),
         "maturity": count_by(Board.maturity, Board.id.in_(board_ids)),
         "complexity": count_by(Board.complexity, Board.id.in_(board_ids)),
         "reviews": count_by(Review.state, Review.board_id.in_(board_ids), Review.kind != REVIEWS[-1]),
@@ -394,7 +425,7 @@ def distributions(db, board_ids):
 
 
 @app.get("/api/dashboard")
-def dashboard(actor=Depends(user), db=Depends(database)):
+def dashboard(include_inactive: bool = False, actor=Depends(user), db=Depends(database)):
     board_ids = select(Board.id).where(Board.deleted_at.is_(None))
 
     def count(query):
@@ -402,7 +433,8 @@ def dashboard(actor=Depends(user), db=Depends(database)):
         return db.scalar(select(func.count()).select_from(statement))
 
     recent = db.scalars(board_query(QueryParams({"sort": "-updated_at"}), actor).limit(8))
-    return dict(distributions(db, board_ids), active=count({"active": "true"}),
+    chart_ids = board_ids if include_inactive else board_ids.where(Board.active.is_(True))
+    return dict(distributions(db, chart_ids), chart_board_count=db.scalar(select(func.count()).select_from(chart_ids.subquery())), active=count({"active": "true"}),
                 inactive=count({"active": "false"}), assigned=count({"assigned": "me"}),
                 stale=count({"stale": "true"}), recent=[board_data(board) for board in recent])
 
@@ -421,7 +453,7 @@ def activity_query(db, actor, board_id=None, program_id=None):
     if board_id is not None:
         stmt = stmt.where(Audit.board_id == board_id)
     if program_id is not None:
-        program_boards = select(Board.id).where(Board.deleted_at.is_(None), Board.programs.any(Program.id == program_id))
+        program_boards = program_board_ids(program_id)
         stmt = stmt.where(or_(
             (Audit.entity == "program") & (Audit.entity_id == program_id) & Audit.board_id.is_(None),
             (Audit.entity != "program") & Audit.board_id.in_(program_boards),
@@ -455,11 +487,16 @@ def activity_export(fmt: Literal["csv", "xlsx"] = "xlsx", board_id: int | None =
 
 @app.get("/api/export/boards")
 def boards_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=Depends(user), db=Depends(database)):
-    records = [board_data(b) for b in db.scalars(board_query(request.query_params, actor))]
+    today = board_list_date(request.query_params)
+    records = [board_list_data(board, today) for board in db.scalars(board_query(request.query_params, actor))]
     directory = {p.id: f"{p.display_name} ({p.username})" for p in db.scalars(select(Person))}
-    keys = [c.key for c in Board.__table__.columns if c.key != "base"] + ["board_ri_ids", "programs"]
+    metadata = ["board_name", "unit_test_procedure_url", "export_classification_complete"]
+    base_keys = [c.key for c in Board.__table__.columns if c.key not in {"base", *metadata}] + ["board_ri_ids", "programs"]
     if fmt == "csv":
-        keys += ["parents", "reviews"]
+        base_keys += ["parents", "reviews"]
+    base_keys += [*metadata, "board_types", "next_review", "next_review_date"]
+    review_headers = [f"{kind} {field}" for kind in REVIEWS for field in ("date", "status")]
+    keys = base_keys + review_headers
     rows = []
     parents, reviews, programs_rows = [], [], []
     for board in records:
@@ -467,7 +504,9 @@ def boards_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=
             board[key] = directory.get(board[key])
         board["board_ri_ids"] = [directory[p] for p in board["board_ri_ids"]]
         board["programs"] = [p["name"] for p in board["programs"]]
-        rows.append([board[key] for key in keys])
+        by_kind = {review["kind"]: review for review in board["reviews"]}
+        rows.append([board[key] for key in base_keys]
+                    + [by_kind.get(kind, {}).get(field) for kind in REVIEWS for field in ("date", "state")])
         parents.extend([[board["identifier"], p["name"], p["url"], p["quantity"], p["notes"]] for p in board["parents"]])
         reviews.extend([[board["identifier"], r["kind"], r["state"], r["date"], r["url"]] for r in board["reviews"]])
         programs_rows.extend([[board["identifier"], name] for name in board["programs"]])
