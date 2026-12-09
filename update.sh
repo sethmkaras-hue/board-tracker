@@ -1,3 +1,4 @@
+
 #!/bin/bash
 
 set -Eeuo pipefail
@@ -5,88 +6,128 @@ umask 077
 
 APP_DIR="/var/www/branden/branden"
 BACKUP_DIR="$HOME/branden-backups"
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-
-DB_CONTAINER="branden_db_1"
 BACKEND_CONTAINER="branden_backend_1"
-DB_USER="branden"
-DB_NAME="branden"
+DB_IMAGE="docker.io/library/postgres:18"
 
-trap 'echo "ERROR: Deployment failed at line $LINENO. Check container logs." >&2' ERR
+DB_HOST="dev-database.ipa.srcinc.com"
+DB_PORT="5432"
+DB_NAME="branden"
+DB_USER="branden"
+
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_FILE="$BACKUP_DIR/branden_${TIMESTAMP}.dump"
+
+trap 'echo "ERROR: Deployment failed at line $LINENO" >&2' ERR
+trap 'unset PGPASSWORD' EXIT
 
 cd "$APP_DIR"
+mkdir -p "$BACKUP_DIR"
+
+# Prevent simultaneous deployments
+exec 9>"$BACKUP_DIR/deployment.lock"
+flock -n 9 || {
+    echo "Another deployment is already running."
+    exit 1
+}
 
 echo "========================================"
 echo " BRANDEN Deployment"
 echo " $(date)"
 echo "========================================"
 
-echo "[1/10] Checking repository..."
-git status --short
+echo "[1/10] Checking disk space..."
+df -h /var/www/branden
 
-echo "[2/10] Fetching latest code..."
-git fetch origin
-git pull --ff-only
+AVAILABLE=$(df -Pk /var/www/branden | awk 'NR==2 {print $4}')
 
-echo "[3/10] Building updated images..."
-podman-compose build
-
-echo "[4/10] Stopping application services..."
-podman-compose stop web worker backend
-
-echo "[5/10] Backing up PostgreSQL..."
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
-
-BACKUP_FILE="$BACKUP_DIR/branden_${TIMESTAMP}.dump"
-
-podman exec "$DB_CONTAINER" pg_dump \
-    -U "$DB_USER" \
-    -d "$DB_NAME" \
-    -Fc > "${BACKUP_FILE}.tmp"
-
-test -s "${BACKUP_FILE}.tmp"
-
-podman exec -i "$DB_CONTAINER" pg_restore -l \
-    < "${BACKUP_FILE}.tmp" > /dev/null
-
-mv "${BACKUP_FILE}.tmp" "$BACKUP_FILE"
-
-echo "Database backup: $BACKUP_FILE"
-
-echo "[6/10] Recreating containers..."
-podman-compose down
-podman-compose up -d db
-
-echo "[7/10] Waiting for PostgreSQL..."
-
-DB_READY=0
-
-for i in $(seq 1 60); do
-    if podman exec "$DB_CONTAINER" pg_isready \
-        -U "$DB_USER" -d "$DB_NAME" > /dev/null 2>&1; then
-        DB_READY=1
-        break
-    fi
-
-    sleep 2
-done
-
-if [ "$DB_READY" -ne 1 ]; then
-    echo "ERROR: PostgreSQL failed to become ready."
-    podman logs --tail=50 "$DB_CONTAINER"
+if [ "$AVAILABLE" -lt 1048576 ]; then
+    echo "ERROR: Less than 1 GB of disk space available."
     exit 1
 fi
 
-echo "[8/10] Applying database migrations..."
+echo "[2/10] Checking Podman storage..."
+
+GRAPHROOT=$(podman info --format '{{.Store.GraphRoot}}')
+
+if [ "$GRAPHROOT" != "/var/www/branden/podman-storage" ]; then
+    echo "ERROR: Unexpected Podman storage location."
+    echo "$GRAPHROOT"
+    exit 1
+fi
+
+echo "[3/10] Checking repository..."
+
+git status --short
+
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "ERROR: Repository has uncommitted tracked changes."
+    exit 1
+fi
+
+echo "[4/10] Creating database backup..."
+
+PGPASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)
+
+if [ -z "$PGPASSWORD" ]; then
+    echo "ERROR: Database password missing from .env"
+    exit 1
+fi
+
+export PGPASSWORD
+
+podman run --rm \
+    --network host \
+    --env PGPASSWORD \
+    --entrypoint pg_dump \
+    "$DB_IMAGE" \
+    -h "$DB_HOST" \
+    -p "$DB_PORT" \
+    -U "$DB_USER" \
+    -d "$DB_NAME" \
+    --no-password \
+    --format=custom \
+    > "${BACKUP_FILE}.tmp"
+
+test -s "${BACKUP_FILE}.tmp"
+
+echo "[5/10] Validating database backup..."
+
+podman run --rm -i \
+    --network none \
+    --entrypoint pg_restore \
+    "$DB_IMAGE" \
+    --file=/dev/null \
+    < "${BACKUP_FILE}.tmp"
+
+mv "${BACKUP_FILE}.tmp" "$BACKUP_FILE"
+
+sha256sum "$BACKUP_FILE" > "${BACKUP_FILE}.sha256"
+
+unset PGPASSWORD
+
+echo "Backup verified:"
+ls -lh "$BACKUP_FILE"
+
+echo "[6/10] Pulling latest source code..."
+
+git pull --ff-only
+
+echo "[7/10] Building application images..."
+
+podman-compose build
+
+echo "[8/10] Stopping application services..."
+
+podman-compose stop web worker backend
+
+echo "[9/10] Applying database migrations..."
 
 podman-compose run --rm backend alembic upgrade head
+podman-compose run --rm backend alembic current
 
-echo "[9/10] Starting application services..."
+echo "[10/10] Starting and verifying application..."
 
-podman-compose up -d
-
-echo "[10/10] Verifying application health..."
+podman-compose up -d backend worker web
 
 BACKEND_READY=0
 
@@ -105,7 +146,7 @@ done
 
 if [ "$BACKEND_READY" -ne 1 ]; then
     echo "ERROR: Backend failed health check."
-    podman logs --tail=50 "$BACKEND_CONTAINER"
+    podman logs --tail=100 "$BACKEND_CONTAINER"
     exit 1
 fi
 
@@ -119,7 +160,8 @@ curl --fail --silent --show-error \
 podman-compose ps
 
 echo "========================================"
-echo " BRANDEN Deployment Complete"
+echo " BRANDEN Deployment Successful"
 echo " $(date)"
-echo " Backup: $BACKUP_FILE"
+echo " Database backup: $BACKUP_FILE"
 echo "========================================"
+
