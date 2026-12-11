@@ -110,4 +110,4 @@ For deployment, take a verified backup and follow the [upgrade procedure](deploy
 
 For isolated functional, accessibility, visual, and performance checks, see [BRANDEN UI testing](docs/ui-testing.md).
 
-For the cross-program schedule, workload counts, and upgrade notes, see [Engineering Schedule](docs/engineering-schedule.md).
+For the cross-program schedule, workload counts, and upgrade notes, see [Review Schedule](docs/engineering-schedule.md).

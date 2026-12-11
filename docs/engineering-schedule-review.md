@@ -1,4 +1,4 @@
-# Engineering Schedule UI/UX evaluation
+# Review Schedule UI/UX evaluation
 
 ## Implementation
 
@@ -21,8 +21,8 @@ The browser suite passed 22 checks and reproduced the pre-existing New Board mod
 
 | Page | Persona | Severity | Evidence and improvement | Disposition |
 | --- | --- | --- | --- | --- |
-| Engineering Schedule timeline | Staff planner or program manager | Medium | In the initial Month capture at 1280×720, adjacent date labels crowded the axis. A width-dependent tick stride gives labels enough room without changing review bars. | Corrected and re-inspected. |
-| Engineering Schedule timeline | Engineering manager | Medium | A large historical span needed horizontal scrolling after choosing Fit all. The timeline now sizes its scale to the available width in Fit mode. | Corrected and covered by a browser assertion. |
+| Review Schedule timeline | Staff planner or program manager | Medium | In the initial Month capture at 1280×720, adjacent date labels crowded the axis. A width-dependent tick stride gives labels enough room without changing review bars. | Corrected and re-inspected. |
+| Review Schedule timeline | Engineering manager | Medium | A large historical span needed horizontal scrolling after choosing Fit all. The timeline now sizes its scale to the available width in Fit mode. | Corrected and covered by a browser assertion. |
 | Review details | Review participant using a keyboard | Medium | The review trigger and editor link require predictable focus. Escape now returns focus to the trigger, and the review link focuses the intended section on the board page. | Verified in the schedule browser workflow. |
 
 ## Deployment readiness

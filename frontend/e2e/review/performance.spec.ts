@@ -19,7 +19,7 @@ test('@review @performance stress dashboard and board sorting',async ({page},inf
   await expect(page.getByRole('cell',{name:'SRC11999',exact:true})).toBeVisible()
   stats.sort_ms=Math.round(performance.now()-sorting)
   const schedule=performance.now()
-  await page.goto('/schedule?anchor=2027-06-15')
+  await page.goto('/schedule?anchor=2027-06-15&group=none')
   await expect(page.getByText('1715 unique boards',{exact:true})).toBeVisible()
   stats.schedule_ms=Math.round(performance.now()-schedule)
   const allActive=await page.request.get('/api/schedule')

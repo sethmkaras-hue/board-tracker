@@ -19,7 +19,7 @@ from .auth import admin, authenticate, enabled, home_auth, limit_login, session,
 from .db import database, lock_writes, now
 from .models import Audit, Board, BoardAdditionalType, Digest, DigestCycle, ParentSystem, Person, Program, Review, SavedView, SessionRecord, Setting, board_programs
 from .schedule import VIEW_PREFIX, planning_view, schedule_data, schedule_range
-from .schema import BoardCreate, BoardFields, Edit, Input, ParentFields, ProgramFields, REVIEWS, ReviewFields
+from .schema import BoardCreate, BoardFields, Edit, Input, ParentFields, ProgramFields, REVIEWS, ReviewFields, review_name
 from .service import (REVIEW_PLANNING_ENTITY, apply_board, apply_review_assignments, assignment_values, audit, board_data,
                       board_list_date, board_query, columns, commit, conflict, describe, export, get, get_board, json_value, program_data,
                       recipients, references, touch)
@@ -287,8 +287,11 @@ def remove_parent(board_id: int, parent_id: int, actor=Depends(user), db=Depends
 
 
 @app.get("/api/programs")
-def programs(actor=Depends(user), db=Depends(database)):
-    return [program_data(row) for row in db.scalars(select(Program).where(Program.deleted_at.is_(None)).order_by(Program.name))]
+def programs(active: bool | None = None, actor=Depends(user), db=Depends(database)):
+    statement = select(Program).where(Program.deleted_at.is_(None)).order_by(Program.name)
+    if active is not None:
+        statement = statement.where(Program.active.is_(active))
+    return [program_data(row) for row in db.scalars(statement)]
 
 
 def patch_program(db, row, values, actor, current=None):
@@ -298,7 +301,7 @@ def patch_program(db, row, values, actor, current=None):
         for key, attribute in (("manager_ids", "managers"), ("deputy_ids", "deputies")):
             if key in values:
                 setattr(row, attribute, references(db, Person, values[key]))
-        for key in ("name", "epm_id", "notes"):
+        for key in ("name", "active", "epm_id", "notes"):
             if key in values:
                 setattr(row, key, values[key])
     try:
@@ -320,7 +323,7 @@ def patch_program(db, row, values, actor, current=None):
 
 @app.post("/api/programs", status_code=201)
 def create_program(data: ProgramFields, actor=Depends(user), db=Depends(database)):
-    row = Program()
+    row = Program(created_by=actor.id)
     db.add(row)
     values = data.model_dump(mode="json")
     for key in ("manager_ids", "deputy_ids"):
@@ -336,6 +339,10 @@ def update_program(program_id: int, edit: Edit, actor=Depends(user), db=Depends(
     current = program_data(row)
     values = parse(ProgramFields, {key: current[key] for key in ProgramFields.model_fields} | edit.changes)
     values = {key: sorted(set(values[key])) if key in ("manager_ids", "deputy_ids") else values[key] for key in edit.changes}
+    protected = ("name", "active", "manager_ids")
+    can_manage = actor.admin or actor.id == row.created_by or actor.id in current["manager_ids"]
+    if not can_manage and any(key in values and values[key] != current[key] for key in protected):
+        raise HTTPException(403, "Only the program creator, assigned Program Managers, or administrators can change its name, status, or managers")
     conflict(edit, current, values)
     return patch_program(db, row, values, actor, current)
 
@@ -496,7 +503,7 @@ def boards_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=
     if fmt == "csv":
         base_keys += ["parents", "reviews"]
     base_keys += [*metadata, "board_types", "next_review", "next_review_date"]
-    review_headers = [f"{kind} {field}" for kind in REVIEWS for field in ("date", "status")]
+    review_headers = [f"{review_name(kind)} {field}" for kind in REVIEWS for field in ("date", "status")]
     keys = base_keys + review_headers
     rows = []
     parents, reviews, programs_rows = [], [], []
@@ -506,10 +513,12 @@ def boards_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", actor=
         board["board_ri_ids"] = [directory[p] for p in board["board_ri_ids"]]
         board["programs"] = [p["name"] for p in board["programs"]]
         by_kind = {review["kind"]: review for review in board["reviews"]}
-        rows.append([board[key] for key in base_keys]
+        printable = board | {"reviews": [review | {"kind": review_name(review["kind"])} for review in board["reviews"]],
+                             "next_review": review_name(board["next_review"]) if board["next_review"] else None}
+        rows.append([printable[key] for key in base_keys]
                     + [by_kind.get(kind, {}).get(field) for kind in REVIEWS for field in ("date", "state")])
         parents.extend([[board["identifier"], p["name"], p["url"], p["quantity"], p["notes"]] for p in board["parents"]])
-        reviews.extend([[board["identifier"], r["kind"], r["state"], r["date"], r["url"]] for r in board["reviews"]])
+        reviews.extend([[board["identifier"], review_name(r["kind"]), r["state"], r["date"], r["url"]] for r in board["reviews"]])
         programs_rows.extend([[board["identifier"], name] for name in board["programs"]])
     sheets = [("Parent Systems", ["board", "parent", "url", "quantity", "notes"], parents),
               ("Reviews", ["board", "review", "state", "date", "url"], reviews),
@@ -533,14 +542,14 @@ def schedule_export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", acto
                "start_mode", "board_ris", "schematic_ri", "layout_ri", "reviewers", "range_from", "range_to", "exported_at"]
     rows = [
         [board["identifier"], board["board_name"], [program["name"] for program in board["programs"]],
-         board["board_types"], review["kind"], review["state"], review["effective_review_start_date"], review["date"],
+         board["board_types"], review_name(review["kind"]), review["state"], review["effective_review_start_date"], review["date"],
          "Manual" if review["review_start_date"] else "Automatic" if review["date"] else None,
          [directory.get(person) for person in board["board_ri_ids"]], directory.get(board["schematic_ri_id"]),
          directory.get(board["layout_ri_id"]), [item["reviewer_name"] for item in review["assignments"]],
          start, end, timestamp]
         for board in data["boards"] for review in board["reviews"]
     ]
-    return attachment(export(rows, headers, fmt, title="Engineering Schedule"), "engineering-schedule", fmt)
+    return attachment(export(rows, headers, fmt, title="Review Schedule"), "review-schedule", fmt)
 
 
 class View(Input):

@@ -73,7 +73,7 @@ def test_combined_review_filters_and_exports(client, monkeypatch):
     assert "Engineer" in record["reviewers"]
     assert record["range_to"] == "2026-05-03" and record["exported_at"]
     result = client.get("/api/export/schedule", params=query)
-    assert load_workbook(BytesIO(result.content)).active.title == "Engineering Schedule"
+    assert load_workbook(BytesIO(result.content)).active.title == "Review Schedule"
 
 
 def test_empty_and_personal_planning_views(client):

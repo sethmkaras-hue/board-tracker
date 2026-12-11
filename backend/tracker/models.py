@@ -1,6 +1,6 @@
 from datetime import date as calendar_date
 
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, JSON, String, Table, Text, UniqueConstraint, false
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, JSON, String, Table, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, now
@@ -75,6 +75,8 @@ class Program(Base):
     __tablename__ = "programs"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_by = mapped_column(ForeignKey("people.id"))
     deleted_at = mapped_column(DateTime(timezone=True), index=True)
     epm_id = mapped_column(ForeignKey("people.id"))
     notes = mapped_column(Text)

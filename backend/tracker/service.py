@@ -13,8 +13,8 @@ from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .db import now
-from .models import Audit, Board, BoardAdditionalType, ParentSystem, Person, Program, Review, ReviewAssignment
-from .schema import REVIEWS, STATES, TYPES
+from .models import Audit, Board, BoardAdditionalType, ParentSystem, Person, Program, Review, ReviewAssignment, board_people, board_programs
+from .schema import CHECKS, LEVELS, REVIEWS, STATES, TYPES
 
 REVIEW_PLANNING_ENTITY = "review_planning"
 
@@ -318,22 +318,32 @@ def board_query(query, actor):
     sort = query.get("sort", "identifier")
     descending = sort.startswith("-")
     key = sort.removeprefix("-")
-    if key == "layout_ri_id":
-        column = select(func.lower(Person.display_name)).where(Person.id == Board.layout_ri_id).scalar_subquery()
+    if key in ("schematic_ri_id", "layout_ri_id"):
+        column = select(func.lower(Person.display_name)).where(Person.id == getattr(Board, key)).scalar_subquery()
+    elif key == "board_ri_ids":
+        column = (select(func.min(func.lower(Person.display_name))).join(board_people, board_people.c.member_id == Person.id)
+                  .where(board_people.c.owner_id == Board.id).scalar_subquery())
+    elif key == "programs":
+        column = (select(func.min(func.lower(Program.name))).join(board_programs, board_programs.c.member_id == Program.id)
+                  .where(board_programs.c.owner_id == Board.id, Program.deleted_at.is_(None)).scalar_subquery())
+    elif key in ("complexity", "reuse_level", "components_status"):
+        levels = CHECKS if key == "components_status" else LEVELS
+        column = case({value: index for index, value in enumerate(levels)}, value=getattr(Board, key))
     elif key == "board_name":
         column = func.lower(Board.board_name)
-    elif key == "next_review_date":
+    elif key in ("next_review", "next_review_date"):
         today = date.fromisoformat(board_list_date(query))
-        column = select(func.min(Review.date)).where(
-            Review.board_id == Board.id, Review.date >= today, Review.state.is_distinct_from("Complete"),
-        ).scalar_subquery()
+        priority = case({kind: index for index, kind in enumerate(REVIEWS)}, value=Review.kind)
+        value = priority if key == "next_review" else Review.date
+        column = (select(value).where(Review.board_id == Board.id, Review.date >= today,
+                                      Review.state.is_distinct_from("Complete"))
+                  .order_by(Review.date, priority).limit(1).scalar_subquery())
     elif match := re.fullmatch(r"review_([0-4])_(date|state)", key):
         index, field = match.groups()
         value = Review.date if field == "date" else case({state: rank for rank, state in enumerate(STATES)}, value=Review.state)
         column = select(value).where(Review.board_id == Board.id, Review.kind == REVIEWS[int(index)]).scalar_subquery()
     elif key in SORTS:
-        order = getattr(Board, key)
-        return stmt.order_by(order.desc() if descending else order.asc(), Board.id)
+        column = getattr(Board, key)
     else:
         raise HTTPException(422, "Unknown sort column")
     order = column.desc() if descending else column.asc()

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 export type Person = {id:number; username:string; display_name:string; email:string|null; admin:boolean; csrf?:string}
-export type Program = {id:number; deleted_at:string|null; name:string; epm_id:number|null; notes:string|null; manager_ids:number[]; deputy_ids:number[]}
+export type Program = {id:number; active:boolean; created_by:number|null; deleted_at:string|null; name:string; epm_id:number|null; notes:string|null; manager_ids:number[]; deputy_ids:number[]}
 export type Parent = {id:number; name:string; quantity:number; url:string|null; notes:string|null}
 export const allocationStatuses = ['Not Allocated','Allocated'] as const
 export type ReviewAssignmentInput = {reviewer_id:number; allocation_status:typeof allocationStatuses[number]}

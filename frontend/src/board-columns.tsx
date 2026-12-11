@@ -3,7 +3,7 @@ import { CircuitBoard } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { displayDate, show, type Board, type Person } from './api'
 import { Badge } from './dashboard'
-import { labels, reviews } from './fields'
+import { labels, reviews, reviewName } from './fields'
 import { reviewDateLabel } from './review-fields'
 import { ReviewStatus } from './review-status'
 
@@ -45,25 +45,25 @@ export function boardColumns(people:Person[]):ColumnDef<Board>[] {
     {accessorKey:'board_name',header:labels.board_name,cell:({getValue})=><TextCell value={show(getValue())}/>},
     {accessorKey:'active',header:'Status',cell:({row})=><Badge active={row.original.active}/>},
     {accessorKey:'board_type',header:'Board Type',cell:({row})=><TextCell value={show(row.original.board_types)}/>},
-    {accessorKey:'board_ri_ids',header:'Board RI',enableSorting:false,cell:({row})=>{
+    {accessorKey:'board_ri_ids',header:'Board RI',cell:({row})=>{
       const names=row.original.board_ri_ids.map(name)
       return <TextCell value={names.length>1?names[0]+' +'+(names.length-1):names[0]||'—'} full={show(names)}/>
     }},
-    {accessorKey:'schematic_ri_id',header:'Schematic RI',enableSorting:false,cell:({row})=><TextCell value={name(row.original.schematic_ri_id)}/>},
+    {accessorKey:'schematic_ri_id',header:'Schematic RI',cell:({row})=><TextCell value={name(row.original.schematic_ri_id)}/>},
     {accessorKey:'layout_ri_id',header:'Layout RI',cell:({row})=><TextCell value={name(row.original.layout_ri_id)}/>},
     {accessorKey:'complexity',header:'Complexity',cell:({getValue})=>show(getValue())},
     {accessorKey:'maturity',header:'Maturity',cell:({getValue})=>getValue()===0?'0 (legacy)':show(getValue())},
     {accessorKey:'reuse_level',header:'Reuse',cell:({getValue})=>show(getValue())},
-    {accessorKey:'programs',header:'Associated programs',enableSorting:false,cell:({row})=><TextCell value={show(row.original.programs.map(program=>program.name))}/>},
+    {accessorKey:'programs',header:'Associated programs',cell:({row})=><TextCell value={show(row.original.programs.map(program=>program.name))}/>},
     ...reviewColumns.map(({id,kind,field}):ColumnDef<Board>=>({
-      id, accessorFn:board=>board.reviews.find(review=>review.kind===kind)?.[field], header:kind+' '+(field==='state'?'status':'date'),
+      id, accessorFn:board=>board.reviews.find(review=>review.kind===kind)?.[field], header:reviewName(kind)+' '+(field==='state'?'status':'date'),
       cell:({row})=>{
         const review=row.original.reviews.find(item=>item.kind===kind)
         if(field==='state')return review?<ReviewStatus state={review.state}/>:'—'
         return review?.date?reviewDateLabel(review.date):'—'
       },
     })),
-    {accessorKey:'next_review',header:'Next upcoming review',enableSorting:false,cell:({getValue})=><TextCell value={show(getValue())}/>},
+    {accessorKey:'next_review',header:'Next upcoming review',cell:({getValue})=><TextCell value={reviewName(show(getValue()))}/>},
     {accessorKey:'next_review_date',header:'Next review date',cell:({row})=>row.original.next_review_date?reviewDateLabel(row.original.next_review_date):'—'},
     {accessorKey:'components_status',header:'Components checking status',cell:({getValue})=>show(getValue())},
     {accessorKey:'export_classification_complete',header:labels.export_classification_complete,cell:({getValue})=>getValue()?'Complete':'Not Complete'},

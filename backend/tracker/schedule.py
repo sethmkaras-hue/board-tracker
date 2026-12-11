@@ -31,6 +31,15 @@ def schedule_query(query, actor):
     statement = board_query(QueryParams(filtered), actor).options(
         noload(Board.parents), selectinload(Board.programs).options(noload(Program.managers), noload(Program.deputies)),
     )
+    if query.get("include_inactive_programs") != "true":
+        current = Program.deleted_at.is_(None)
+        statement = statement.where(
+            ~Board.programs.any(current) | Board.programs.any(current & Program.active.is_(True))
+        )
+        if ids := query.getlist("program_ids"):
+            statement = statement.where(Board.programs.any(
+                current & Program.active.is_(True) & Program.id.in_([int(value) for value in ids])
+            ))
     for key in ("identifier", "board_name"):
         if value := query.get(key):
             statement = statement.where(getattr(Board, key).icontains(value, autoescape=True))
@@ -110,6 +119,7 @@ def schedule_data(db, query, actor):
     matches, review_filtered = review_filters(query, actor)
     today = board_list_date(query)
     boards = []
+    include_inactive = query.get("include_inactive_programs") == "true"
     for board in db.scalars(schedule_query(query, actor)):
         reviews = [review_data(review) for review in board.reviews if matches(board, review)]
         if not reviews and review_filtered:
@@ -119,7 +129,7 @@ def schedule_data(db, query, actor):
             "active": board.active, "board_types": sorted({kind for kind in
                 [board.board_type, *(item.board_type for item in board.additional_types)] if kind}),
             "programs": [{"id": program.id, "name": program.name} for program in board.programs
-                         if program.deleted_at is None],
+                         if program.deleted_at is None and (program.active or include_inactive)],
             "board_ri_ids": [person.id for person in board.board_ris],
             "schematic_ri_id": board.schematic_ri_id, "layout_ri_id": board.layout_ri_id,
             "reviews": reviews,

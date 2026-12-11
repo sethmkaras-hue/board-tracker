@@ -1,3 +1,4 @@
+import { DateInput } from './date-input'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { flexRender, functionalUpdate, getCoreRowModel, useReactTable, type VisibilityState } from '@tanstack/react-table'
@@ -6,7 +7,7 @@ import { api, browserTimezone, displayDate, show, useData, type Board, type Page
 import { Empty, Failure, Loading, PageHeading, ScopeControl, usePreference, useTracker } from './shared'
 import { Button } from './components/ui/button'
 import { Badge, BarChart, Recent } from './dashboard'
-import { checks, labels, levels, reviews, stateColors, states, tools, types } from './fields'
+import { checks, labels, levels, reviews, stateColors, states, tools, types, reviewName } from './fields'
 import { choices, Editor, Modal, type Edit, type Field, type FieldGroup, type Values, type Value } from './forms'
 import { Timeline } from './operations'
 import { Dropdown } from './dropdown'
@@ -17,7 +18,7 @@ import { boardColumns, columnGroups, columnVisibility } from './board-columns'
 import { DocumentLink } from './url-field'
 
 const boardKeys=['identifier','board_name','active','schematic_ri_id','layout_ri_id','board_ri_ids','program_ids','board_types','complexity','reuse_level','maturity','schematic_tool','layout_tool','components_status','aras_board_url','aras_export_url','overview_url','unit_test_procedure_url','export_classification_complete','notes']
-const programKeys=['name','manager_ids','deputy_ids','epm_id','notes']
+const programKeys=['name','active','manager_ids','deputy_ids','epm_id','notes']
 const parentsFields:Field[]=[{key:'name',required:true},{key:'quantity',required:true,kind:'number'},{key:'url',kind:'url'},{key:'notes',kind:'notes'}]
 function selectValues(record:object, keys:string[]):Values {
   return Object.fromEntries(keys.map(key=>[key,(record as Values)[key]??null]))
@@ -38,7 +39,7 @@ function useFields() {
   ]
   const programLink:Field={key:'program_ids',kind:'many',options:programs.map(p=>({value:p.id,label:p.name}))}
   const notes:Field={key:'notes',kind:'notes',help:'UTF-8 capacity'}
-  const program:Field[]=[{key:'name',required:true},{key:'manager_ids',kind:'many',options:directory},{key:'deputy_ids',kind:'many',options:directory},{key:'epm_id',options:directory},{key:'notes',kind:'notes'}]
+  const program:Field[]=[{key:'name',required:true},{key:'active',kind:'boolean'},{key:'manager_ids',kind:'many',options:directory},{key:'deputy_ids',kind:'many',options:directory},{key:'epm_id',options:directory},{key:'notes',kind:'notes'}]
   return {identity,ownership,classification,docs,programLink,notes,program}
 }
 function name(people:Person[],id:number|null) {return people.find(p=>p.id===id)?.display_name||'—'}
@@ -50,7 +51,8 @@ export function BoardCreate({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void
     {title:'Board identification',fields:[...fields.identity,...fields.ownership,fields.classification[0]]},
     {title:'Technical information',fields:fields.classification.slice(1)},
     {title:'Reviews',fields:[],reviews:reviews.map(kind=>({
-      title:kind,
+      title:reviewName(kind),
+      description:kind===reviews[4]?'The Board RI develops the board bring-up document.':undefined,
       fields:reviewFields(people,kind+'.',true),
     }))},
     {title:'Additional information',fields:[...fields.docs,fields.programLink,fields.notes]},
@@ -106,16 +108,18 @@ export function Boards() {
     })
   }
   const columns=boardColumns(people)
+  const [columnOrder,setColumnOrder]=usePreference<string[]>('boards.columnOrder',[],value=>
+    Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[])
   const sort=params.get('sort')||'identifier'
   const page=Number(params.get('page')||1)
   const table=useReactTable({data:data?.items||[],columns,getCoreRowModel:getCoreRowModel(),manualSorting:true,manualPagination:true,
-    state:{columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:update=>setVisible(functionalUpdate(update,visible))})
+    state:{columnOrder,columnVisibility:visible,sorting:[{id:sort.replace(/^-/,'') ,desc:sort.startsWith('-')}]},onColumnVisibilityChange:update=>setVisible(functionalUpdate(update,visible))})
   const selections:Field[]=[{key:'active',options:[{value:'true',label:'Active'},{value:'false',label:'Inactive'}]},...fields.ownership,{key:'board_type',options:choices(types)},...fields.classification.slice(1),
     {key:'export_classification_complete',options:[{value:'true',label:'Complete'},{value:'false',label:'Not Complete'}]},
-    {key:'program_ids',options:programs.map(p=>({value:p.id,label:p.name}))},{key:'review_kind',options:choices(reviews)},
+    {key:'program_ids',options:programs.map(p=>({value:p.id,label:p.name}))},{key:'review_kind',options:reviews.map(value=>({value,label:reviewName(value)}))},
     {key:'review_state',options:choices(states)},{key:'verification',options:choices(states)},
     {key:'parent',options:choices([...new Set([...(parentOptions.data||[]),...params.getAll('parent')])])}]
-  const filterLabels:Record<string,string>={review_kind:'Review type',review_state:'Review state',verification:'Verification state',parent:'Parent system'}
+  const filterLabels:Record<string,string>={review_kind:'Review type',review_state:'Review state',verification:'Bring-Up Plan state',parent:'Parent system'}
   const filterCount=[...params.keys()].filter(k=>!['page','sort','q','new','tz'].includes(k)).length
   async function deleteSaved(id:number) {
     if(!window.confirm('Remove this saved view?'))return
@@ -136,7 +140,7 @@ export function Boards() {
                 </select>
               </fieldset>)}
               {Object.entries({created:'Creation date',updated:'Last modification date',review:'Current review date',activity:'Activity date'}).map(([key,label])=><fieldset className="filter-group" key={key}>
-                <legend>{label}</legend><div className="date-pair">{['from','to'].map(side=><label key={side}>{side==='from'?'From':'Through'}<input type="date" value={params.get(key+'_'+side)||''} onChange={e=>change(key+'_'+side,[e.target.value])}/></label>)}</div>
+                <legend>{label}</legend><div className="date-pair">{['from','to'].map(side=><label key={side}>{side==='from'?'From':'Through'}<DateInput value={params.get(key+'_'+side)||''} onChange={value=>change(key+'_'+side,[value])}/></label>)}</div>
               </fieldset>)}
             </div>
             {parentOptions.error&&<Failure message={parentOptions.error}/>}
@@ -168,7 +172,18 @@ export function Boards() {
       }}>{saveError&&<Failure message={saveError}/>}<label>View name<input name="name" maxLength={120} required/></label><div className="form-actions"><Button>Save view</Button></div></form></Modal>}
       {(q||filterCount>0)&&<div className="filter-summary"><span>{filterCount} filter values applied</span><Button variant="ghost" onClick={()=>{setTerm('');setParams({})}}>Clear all filters</Button></div>}
       {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="table-scroll" tabIndex={0} aria-label="Boards table"><table className={'boards-table'+(comfortable?' comfortable':' compact')}>
-        <thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th key={h.id} data-column={h.id} aria-sort={h.column.getIsSorted()==='asc'?'ascending':h.column.getIsSorted()==='desc'?'descending':undefined}>
+        <thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th key={h.id} data-column={h.id} draggable title="Drag to reorder column"
+          onDragStart={event=>{event.dataTransfer.setData('application/x-branden-column',h.column.id);event.dataTransfer.effectAllowed='move'}}
+          onDragOver={event=>{if(event.dataTransfer.types.includes('application/x-branden-column'))event.preventDefault()}}
+          onDrop={event=>{
+            event.preventDefault()
+            const source=event.dataTransfer.getData('application/x-branden-column')
+            const all=table.getAllLeafColumns().map(column=>column.id)
+            if(source===h.column.id||!all.includes(source))return
+            const next=all.filter(id=>id!==source)
+            next.splice(all.indexOf(h.column.id),0,source)
+            setColumnOrder(next)
+          }} aria-sort={h.column.getIsSorted()==='asc'?'ascending':h.column.getIsSorted()==='desc'?'descending':undefined}>
           {h.column.getCanSort()?<button className="sort" onClick={()=>change('sort',[sort===h.column.id?'-'+h.column.id:h.column.id])}>{flexRender(h.column.columnDef.header,h.getContext())}{h.column.getIsSorted()==='asc'?<ArrowUp size={13}/>:h.column.getIsSorted()==='desc'?<ArrowDown size={13}/>:null}</button>:flexRender(h.column.columnDef.header,h.getContext())}</th>)}</tr>)}</thead>
         <tbody>{table.getRowModel().rows.map(row=><tr key={row.original.id}>{row.getVisibleCells().map(c=><td key={c.id} data-column={c.column.id}>{flexRender(c.column.columnDef.cell,c.getContext())}</td>)}</tr>)}</tbody>
       </table></div>:<Empty>No boards match this view. Try clearing the filters or creating a board.</Empty>}
@@ -180,7 +195,7 @@ export function Boards() {
   </>
 }
 
-function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue,footer,sectionId}:{title:string;sectionId?:string;fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode;footer?:ReactNode}) {
+function RecordSection({title,fields,record,save,readOnly=false,collapsible=false,renderValue,footer,sectionId,lockedFields=[]}:{title:string;sectionId?:string;lockedFields?:string[];fields:Field[];record:object;save:(e:Edit)=>Promise<void>;readOnly?:boolean;collapsible?:boolean;renderValue?:(key:string)=>ReactNode;footer?:ReactNode}) {
   const [editing,setEditing]=useState(false)
   const {people,programs}=useTracker()
   const values=selectValues(record,fields.map(f=>f.key))
@@ -197,7 +212,7 @@ function RecordSection({title,fields,record,save,readOnly=false,collapsible=fals
     return show(value)
   }
   const editButton=!editing&&!readOnly&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={15}/> Edit</Button>
-  const content=editing?<Editor fields={fields} initial={values} onCancel={()=>setEditing(false)} onSave={async e=>{await save(e);setEditing(false)}}/>:
+  const content=editing?<Editor fields={fields.filter(field=>!lockedFields.includes(field.key))} initial={values} onCancel={()=>setEditing(false)} onSave={async e=>{await save(e);setEditing(false)}}/>:
     <><dl>{Object.entries(values).map(([key,value])=><div className={key==='notes'||fields.find(field=>field.key===key)?.wide?'wide':''} key={key}><dt>{fields.find(field=>field.key===key)?.label||labels[key]||key}</dt><dd>{renderValue?.(key)??render(key,value)}</dd></div>)}</dl>{footer}</>
   return <section className="panel record-section" id={sectionId} tabIndex={sectionId?-1:undefined}>
     {collapsible?<details className="collapsible"><summary><h2>{title}</h2><ChevronDown size={16}/></summary>
@@ -252,15 +267,16 @@ export function BoardDetail() {
       </div>)}</div>:!parent&&<Empty>No parent systems are linked.</Empty>}
     </section>
     <section className="panel record-section separate"><div className="section-heading"><h2>Reviews and verification</h2></div>
-      <div className="chart-grid">{reviews.map(kind=>board.reviews.find(r=>r.kind===kind)).filter((r):r is Review=>!!r).map(r=><RecordSection key={r.id} sectionId={'review-'+r.id} title={r.kind} fields={reviewFields(people)} record={{...r,assignments:r.assignments.map(({reviewer_id,allocation_status})=>({reviewer_id,allocation_status}))}}
-        renderValue={key=>reviewReadout(r,key)} readOnly={locked} save={e=>persist('/reviews/'+encodeURIComponent(r.kind),'PUT',e)}/>)}</div>
+      <div className="chart-grid">{reviews.map(kind=>board.reviews.find(r=>r.kind===kind)).filter((r):r is Review=>!!r).map(r=><RecordSection key={r.id} sectionId={'review-'+r.id} title={reviewName(r.kind)} fields={reviewFields(people)} record={{...r,assignments:r.assignments.map(({reviewer_id,allocation_status})=>({reviewer_id,allocation_status}))}}
+        footer={r.kind===reviews[4]?<p className="schedule-note">The Board RI develops the board bring-up document.</p>:undefined} renderValue={key=>reviewReadout(r,key)} readOnly={locked} save={e=>persist('/reviews/'+encodeURIComponent(r.kind),'PUT',e)}/>)}</div>
     </section>
     <Timeline boardId={board.id} version={board.updated_at}/>
   </>
 }
 
 export function Programs() {
-  const {data,error,reload}=useData<Program[]>('/programs')
+  const [status,setStatus]=useState('all')
+  const {data,error,reload}=useData<Program[]>('/programs'+(status==='all'?'':'?active='+status))
   const {people,toast,refresh}=useTracker()
   const [creating,setCreating]=useState(false)
   const {program}=useFields()
@@ -268,13 +284,16 @@ export function Programs() {
   return <>
     <PageHeading title="Programs" description="Manage program ownership and linked circuit card designs." action={<Button onClick={()=>setCreating(true)}><Plus size={17}/> New program</Button>}/>
     {creating&&<Modal title="New program" onClose={()=>{if(window.confirm('Close the new program form?'))setCreating(false)}}>
-      <Editor fields={program} initial={{manager_ids:[],deputy_ids:[]}} creating onCancel={()=>setCreating(false)} onSave={async e=>{
+      <Editor fields={program} initial={{active:true,manager_ids:[],deputy_ids:[]}} creating onCancel={()=>setCreating(false)} onSave={async e=>{
         const row=await api<Program>('/programs','POST',e.changes);toast('Program created');reload();refresh();navigate('/programs/'+row.id)
       }}/>
     </Modal>}
-    <section className="panel">{error?<Failure message={error}/>:!data?<Loading/>:data.length?<div className="table-scroll"><table><thead><tr><th>Program name</th><th>Program managers</th><th>Deputy managers</th><th>EPM</th></tr></thead><tbody>
-      {data.map(row=><tr key={row.id}><td><Link to={'/programs/'+row.id}>{row.name}</Link></td><td>{row.manager_ids.map(p=>name(people,p)).join(', ')||'—'}</td><td>{row.deputy_ids.map(p=>name(people,p)).join(', ')||'—'}</td><td>{name(people,row.epm_id)}</td></tr>)}
-    </tbody></table></div>:<Empty>Create a program to associate it with boards.</Empty>}</section>
+    <section className="panel"><div className="toolbar"><label className="schedule-inline">Program status
+      <select value={status} onChange={event=>setStatus(event.target.value)}>
+        <option value="all">All programs</option><option value="true">Active</option><option value="false">Inactive</option>
+      </select></label></div>{error?<Failure message={error}/>:!data?<Loading/>:data.length?<div className="table-scroll"><table><thead><tr><th>Program name</th><th>Status</th><th>Program managers</th><th>Deputy managers</th><th>EPM</th></tr></thead><tbody>
+      {data.map(row=><tr key={row.id}><td><Link to={'/programs/'+row.id}>{row.name}</Link></td><td><Badge active={row.active}/></td><td>{row.manager_ids.map(p=>name(people,p)).join(', ')||'—'}</td><td>{row.deputy_ids.map(p=>name(people,p)).join(', ')||'—'}</td><td>{name(people,row.epm_id)}</td></tr>)}
+    </tbody></table></div>:<Empty>No programs match the selected status.</Empty>}</section>
   </>
 }
 export function ProgramDetail() {
@@ -288,6 +307,7 @@ export function ProgramDetail() {
   const metrics=includeInactive?all.data:data?.metrics
   if(!data)return error?<Failure message={error}/>:<Loading/>
   const locked=!!data.deleted_at
+  const canManage=person.admin||person.id===data.created_by||data.manager_ids.includes(person.id)
   const count=data.association_count
   const visibleCount=data.boards.length
   async function changeLifecycle() {
@@ -304,7 +324,7 @@ export function ProgramDetail() {
     finally{setChanging(false)}
   }
   return <><Link className="back" to="/programs"><ArrowLeft size={15}/> Programs</Link>
-    <PageHeading title={data.name} description={visibleCount+' associated '+(visibleCount===1?'board':'boards')}
+    <PageHeading title={data.name} description={(data.active?'Active':'Inactive')+' · '+visibleCount+' associated '+(visibleCount===1?'board':'boards')}
       action={person.admin&&<div className="header-actions">{locked&&<span className="badge inactive">Deleted</span>}
         <Button variant={locked?'outline':'danger'} disabled={changing} onClick={()=>void changeLifecycle()}>{locked?'Restore program':'Delete program'}</Button>
       </div>}/>
@@ -316,10 +336,10 @@ export function ProgramDetail() {
     {!locked&&<><ScopeControl includeInactive={includeInactive} onChange={setIncludeInactive}/>
     {includeInactive&&all.error?<Failure message={all.error}/>:!metrics?<Loading/>:<div className="program-summary separate" aria-label="Program summary" role="region">
       <BarChart title="Board Maturity Distribution" items={metrics.maturity} filter="maturity" scope={data.id} activeOnly={!includeInactive}/>
-      <BarChart title="Verification States" items={metrics.verification} filter="verification" state scope={data.id} activeOnly={!includeInactive}/>
+      <BarChart title="Bring-Up Plan States" items={metrics.verification} filter="verification" state scope={data.id} activeOnly={!includeInactive}/>
       <BarChart title="Review States" items={metrics.reviews} filter="review_state" state scope={data.id} activeOnly={!includeInactive}/>
     </div>}</>}
-    <div className="separate"><RecordSection collapsible readOnly={locked} key={id} title="Program details" fields={program} record={selectValues(data,programKeys)} save={async edit=>{
+    <div className="separate"><RecordSection collapsible readOnly={locked} lockedFields={canManage?[]:['name','active','manager_ids']} key={id} title="Program details" fields={program} record={selectValues(data,programKeys)} save={async edit=>{
       await api('/programs/'+id,'PATCH',edit);toast('Program updated');reload();refresh()
     }}/></div>
     <Timeline programId={data.id}/>
