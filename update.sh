@@ -7,6 +7,10 @@ umask 077
 APP_DIR="/var/www/branden/branden"
 BACKUP_DIR="$HOME/branden-backups"
 BACKEND_CONTAINER="branden_backend_1"
+WORKER_CONTAINER="branden_worker_1"
+WEB_CONTAINER="branden_web_1"
+BACKEND_IMAGE="localhost/board-tracker-backend:1"
+WEB_IMAGE="localhost/board-tracker-web:1"
 DB_IMAGE="docker.io/library/postgres:18"
 
 DB_HOST="dev-database.ipa.srcinc.com"
@@ -114,20 +118,26 @@ git pull --ff-only
 
 echo "[7/10] Building application images..."
 
-podman-compose build
+# Compose 1.0.6 can return success even when a build subprocess fails.
+podman build -t "$BACKEND_IMAGE" -f backend/Dockerfile backend
+podman build -t "$WEB_IMAGE" -f frontend/Dockerfile .
+BACKEND_IMAGE_ID=$(podman image inspect --format '{{.Id}}' "$BACKEND_IMAGE")
+WEB_IMAGE_ID=$(podman image inspect --format '{{.Id}}' "$WEB_IMAGE")
 
 echo "[8/10] Stopping application services..."
 
-podman-compose stop web worker backend
+podman stop --ignore "$WEB_CONTAINER" "$WORKER_CONTAINER" "$BACKEND_CONTAINER"
 
 echo "[9/10] Applying database migrations..."
 
 podman-compose run --rm backend alembic upgrade head
 podman-compose run --rm backend alembic current
 
-echo "[10/10] Starting and verifying application..."
+echo "[10/10] Recreating and verifying application containers..."
 
-podman-compose up -d backend worker web
+# Compose 1.0.6 can fall back to starting an existing container after a name collision.
+podman rm --ignore "$WEB_CONTAINER" "$WORKER_CONTAINER" "$BACKEND_CONTAINER"
+podman-compose up -d --no-build backend worker web
 
 BACKEND_READY=0
 
@@ -156,6 +166,20 @@ curl --fail --silent --show-error \
     --retry-delay 2 \
     --max-time 10 \
     http://127.0.0.1:8080/ > /dev/null
+
+verify_container() {
+    local container=$1 expected_image=$2 state actual_image running
+    state=$(podman container inspect --format '{{.Image}} {{.State.Running}}' "$container")
+    read -r actual_image running <<< "$state"
+    if [[ "${actual_image#sha256:}" != "${expected_image#sha256:}" || "$running" != true ]]; then
+        echo "ERROR: $container is not running the image built for this deployment." >&2
+        return 1
+    fi
+}
+
+verify_container "$BACKEND_CONTAINER" "$BACKEND_IMAGE_ID"
+verify_container "$WORKER_CONTAINER" "$BACKEND_IMAGE_ID"
+verify_container "$WEB_CONTAINER" "$WEB_IMAGE_ID"
 
 podman-compose ps
 
