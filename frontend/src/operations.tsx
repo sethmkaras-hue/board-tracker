@@ -4,7 +4,7 @@ import { Bell, ChevronDown, ChevronLeft, ChevronRight, Download, ShieldCheck } f
 import { api, displayDate, show, useData, type Event, type Page, type Person } from './api'
 import { Empty, Failure, Loading, PageHeading, useTracker } from './shared'
 import { Button } from './components/ui/button'
-import { labels } from './fields'
+import { labels, reviewName } from './fields'
 import { Dropdown } from './dropdown'
 
 export function Timeline({boardId,programId,version}:{boardId?:number;programId?:number;version?:string}) {
@@ -25,7 +25,7 @@ export function Timeline({boardId,programId,version}:{boardId?:number;programId?
     </Dropdown></div>
     {error?<Failure message={error}/>:!data?<Loading/>:data.items.length?<div className="activity-scroll" tabIndex={0} role="region" aria-label="Activity log"><ol className="timeline">
       {data.items.map(event=><li key={event.id}><div className="timeline-title">
-        <strong>{labels[event.field]||event.field}</strong><span className="badge">{event.action}</span>
+        <strong>{reviewName(labels[event.field]||event.field)}</strong><span className="badge">{event.action}</span>
         {!boardId&&event.board_id&&<Link to={'/boards/'+event.board_id}>{event.board_label}</Link>}
       </div><p>{show(event.previous)} <span className="muted">→</span> {show(event.value)}</p>
       <small>{event.username} · {displayDate(event.timestamp)}</small></li>)}
@@ -49,7 +49,7 @@ export function Notifications(){
   return <><PageHeading title="Notifications" description="Daily digests for boards and programs you support."/>
     {error?<Failure message={error}/>:!data?<Loading/>:data.length?data.map(row=><section key={row.id} className="panel record-section separate">
       <div className="section-heading"><h2><Bell size={17}/> {row.day} {row.read?'':'· Unread'}</h2><Button variant="outline" onClick={()=>void update(row)}>Mark {row.read?'unread':'read'}</Button></div>
-      <ol className="timeline">{row.payload.map((event,i)=><li key={i}><div className="timeline-title"><Link to={'/boards/'+event.board_id}>{event.board}</Link><strong>{labels[event.field]||event.field}</strong></div>
+      <ol className="timeline">{row.payload.map((event,i)=><li key={i}><div className="timeline-title"><Link to={'/boards/'+event.board_id}>{event.board}</Link><strong>{reviewName(labels[event.field]||event.field)}</strong></div>
         <p>{show(event.previous)} → {show(event.value)}</p><small>{event.username} · {displayDate(event.timestamp)}</small></li>)}</ol>
     </section>):<section className="panel"><Empty>No digests yet. Changes to your assigned boards will appear here after processing.</Empty></section>}
   </>

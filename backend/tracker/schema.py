@@ -1,7 +1,7 @@
 from datetime import date as calendar_date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StrictInt, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StrictBool, StrictInt, StringConstraints, field_validator, model_validator
 
 TYPES = ("External IO", "Power", "Digital", "RF", "Antenna", "Backplane", "Other")
 LEVELS = ("Low", "Medium", "High", "Very High")
@@ -10,6 +10,10 @@ CHECKS = ("Not Started", "In Progress", "Complete")
 STATES = ("Not Started", "Scheduled", "In-Review", "Working Action Items", "Complete")
 ALLOCATION_STATUSES = ("Not Allocated", "Allocated")
 REVIEWS = ("Functional Overview Review", "Detailed Design Review", "Schematic Review", "Artwork Review", "Board Verification (Unit Test)")
+def review_name(kind):
+    return kind.replace(REVIEWS[-1], "Board Bring-Up Plan")
+
+
 Identifier = Annotated[str, Field(pattern=r"^SRC[0-9]{5}[A-Z]?$")]
 PersonId = Annotated[StrictInt, Field(gt=0)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
@@ -89,6 +93,7 @@ class BoardFields(Input):
 
 class ProgramFields(Input):
     name: Name
+    active: StrictBool = True
     epm_id: PersonId | None = None
     notes: Notes | None = None
     manager_ids: list[PersonId] = Field(default_factory=list)

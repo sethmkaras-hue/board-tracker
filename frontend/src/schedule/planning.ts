@@ -173,11 +173,12 @@ export function planningConcerns(events:ScheduledReview[],names:Map<number,strin
   }
   for(const {board,review} of events){
     const period=reviewPeriod(review)
-    if(!period||review.state==='Complete'||(range&&!intersects(period,range)))continue
+    if(!period||review.state==='Complete')continue
+    const month=periodFor(period.end,'month')
+    if(!range||intersects(month,range))increment('month:'+month.start,{kind:'Month concentration',label:'All meetings',date:month.start})
+    if(range&&!intersects(period,range))continue
     const meeting=!range||(period.end>=range.start&&period.end<=range.end)
     if(meeting){
-      const week=periodFor(period.end,'week').start
-      increment('week:'+week,{kind:'Week concentration',label:'All meetings',date:week})
       for(const program of board.programs){
         increment('program:'+program.id+':'+period.end,{kind:'Same-day program reviews',label:program.name,date:period.end})
       }
@@ -190,7 +191,7 @@ export function planningConcerns(events:ScheduledReview[],names:Map<number,strin
       windows.set(person,list)
     }
   }
-  const result=[...meetings.values()].filter(item=>item.count>=(item.kind==='Week concentration'?threshold:2))
+  const result=[...meetings.values()].filter(item=>item.count>=(item.kind==='Month concentration'?threshold:2))
   for(const [person,list] of windows){
     let latest=-Infinity, overlaps=0
     for(const period of list.sort((a,b)=>a.start-b.start)){

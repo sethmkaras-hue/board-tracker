@@ -4,6 +4,7 @@ export const tools = ['Altium','PADS','Other']
 export const checks = ['Not Started','In Progress','Complete']
 export const states = ['Not Started','Scheduled','In-Review','Working Action Items','Complete']
 export const reviews = ['Functional Overview Review','Detailed Design Review','Schematic Review','Artwork Review','Board Verification (Unit Test)']
+export const reviewName=(kind:string)=>kind.replaceAll(reviews[4],'Board Bring-Up Plan')
 export const labels:Record<string,string> = {
   identifier:'Board identifier', board_name:'Board Name', board_types:'Board Type', active:'Active', schematic_ri_id:'Schematic RI', layout_ri_id:'Layout RI', board_ri_ids:'Board RIs',
   program_ids:'Programs', board_type:'Board type', complexity:'Complexity', reuse_level:'Reuse level', maturity:'Maturity level',

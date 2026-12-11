@@ -23,12 +23,20 @@ function reviewerAssignments(value:Value):ReviewAssignmentInput[] {
   return Array.isArray(value)?value.filter((item):item is ReviewAssignmentInput=>typeof item==='object'):[]
 }
 
+const startHelp='The automatic start is seven calendar days before the meeting. Set a manual override to keep a different date.'
+export function StartBadge({manual}:{manual:boolean}) {
+  return <span className={'badge start-badge '+(manual?'manual':'automatic')} title={startHelp}>
+    {manual?'Manual Override':'Automatic'}
+  </span>
+}
 function ReviewStart({fieldKey,value,meeting,onChange,error}:{fieldKey:string;value:Value;meeting:Value;onChange:(value:Value)=>void;error?:string}) {
   return <div className="review-form-control">
-    <FieldEditor field={{key:fieldKey,label:'Review start date override',kind:'date',max:typeof meeting==='string'?meeting:undefined}}
+    <FieldEditor field={{key:fieldKey,label:'Review start date override',help:startHelp,kind:'date',max:typeof meeting==='string'?meeting:undefined}}
       value={value} onChange={onChange} error={error}/>
-    <small>{typeof value==='string'?`Manual start · ${reviewDateLabel(value)}`:
-      typeof meeting==='string'?`Automatic start · ${reviewDateLabel(automaticReviewStart(meeting))}`:'Automatic start appears when a meeting date is set.'}</small>
+    <small title={startHelp}>{typeof value==='string'?reviewDateLabel(value):
+      typeof meeting==='string'?reviewDateLabel(automaticReviewStart(meeting)):'Set a meeting date to see the automatic start.'}
+      {(typeof value==='string'||typeof meeting==='string')&&<> <StartBadge manual={typeof value==='string'}/></>}
+    </small>
     {value!==null&&<Button type="button" variant="ghost" onClick={()=>onChange(null)}>Restore automatic start</Button>}
   </div>
 }
@@ -84,7 +92,7 @@ export function reviewReadout(review:Review,key:string) {
   if(key==='state')return <ReviewStatus state={review.state}/>
   if(key==='date')return review.date?reviewDateLabel(review.date):'—'
   if(key==='review_start_date')return review.effective_review_start_date?
-    `${reviewDateLabel(review.effective_review_start_date)} · ${review.review_start_date?'Manual override':'Automatic'}`:'—'
+    <>{reviewDateLabel(review.effective_review_start_date)} <StartBadge manual={!!review.review_start_date}/></>:'—'
   if(key==='assignments')return review.assignments.length?<div className="reviewer-summary">
     <small>{allocationCounts(review.assignments)} · Manually tracked</small>
     <ul>{review.assignments.map(item=><li key={item.reviewer_id}>{item.reviewer_name} · {item.allocation_status}</li>)}</ul>

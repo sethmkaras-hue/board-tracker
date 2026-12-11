@@ -1,3 +1,4 @@
+import { DateInput } from './date-input'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { ApiError, show, type ReviewAssignmentInput } from './api'
@@ -66,6 +67,8 @@ export function FieldEditor({field,value,onChange,error}:{field:Field;value:Valu
       {legacyMaturity&&<option value="legacy" disabled>Select a new value</option>}
       {field.options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
     field.kind==='url'?<UrlInput id={id} value={String(value??'')} required={field.required} help={field.help} error={error} onChange={value=>onChange(value||null)}/>:
+    field.kind==='date'?<DateInput id={id} {...validation} required={field.required} max={field.max}
+      value={String(value??'')} onChange={value=>onChange(value||null)}/>:
     field.kind==='notes'?<><textarea id={id} {...validation} rows={4} value={String(value??'')} onChange={e=>onChange(e.target.value||null)}/>
       {field.help && <small className={bytes<0?'negative':''}>{bytes.toLocaleString()} UTF-8 bytes remaining</small>}</>:
     <input id={id} {...validation} required={field.required} type={field.kind||'text'} maxLength={field.key==='board_name'?128:undefined} max={field.max} min={field.kind==='number'?0:undefined} step={field.kind==='number'?1:undefined}
@@ -77,7 +80,7 @@ export function FieldEditor({field,value,onChange,error}:{field:Field;value:Valu
   </div>
 }
 
-export type FieldGroup = {title:string; fields:Field[]; reviews?:FieldGroup[]}
+export type FieldGroup = {title:string;description?:string; fields:Field[]; reviews?:FieldGroup[]}
 
 export function Editor({fields=[],groups,submitLabel,initial,onSave,onCancel,creating=false}:{fields?:Field[];groups?:FieldGroup[];submitLabel?:string;initial:Values;onSave:(edit:Edit)=>Promise<void>;onCancel:()=>void;creating?:boolean}) {
   const [draft,setDraft]=useState(initial)
@@ -129,7 +132,7 @@ export function Editor({fields=[],groups,submitLabel,initial,onSave,onCancel,cre
     const input=event.target as HTMLInputElement
     const key=input.closest<HTMLElement>('[data-field]')?.dataset.field
     if(!key)return
-    const message=input.validity.valueMissing&&input.type==='date'?'Enter a review date.':
+    const message=input.validity.valueMissing&&input.hasAttribute('data-calendar-date')?'Enter a review date.':
       input.type==='url'?'Enter a valid HTTP or HTTPS URL.':input.validationMessage
     setInvalid(current=>({...current,[key]:message}))
   }}>
@@ -148,7 +151,7 @@ export function Editor({fields=[],groups,submitLabel,initial,onSave,onCancel,cre
     {groups?groups.map(group=><section className="create-section" key={group.title}>
       <h3>{group.title}</h3>
       {group.reviews?<div className="review-inputs">{group.reviews.map(review=><fieldset key={review.title}>
-        <legend>{review.title}</legend>{fieldGrid(review.fields)}
+        <legend>{review.title}</legend>{review.description&&<small>{review.description}</small>}{fieldGrid(review.fields)}
       </fieldset>)}</div>:fieldGrid(group.fields)}
     </section>):fieldGrid(fields)}
     <div className="form-actions"><Button type="button" variant="outline" onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes?'))onCancel()}}>Cancel</Button>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { aggregateWorkload, monthLabel, shortDate, workloadBuckets,
+import { aggregateWorkload, intersects, monthLabel, periodFor, shortDate, workloadBuckets,
   type Period, type Role, type ScheduledReview, type WorkloadRow } from './planning'
 import { Button } from '../components/ui/button'
 import { VirtualScroller } from './virtual-scroller'
@@ -19,6 +19,14 @@ export function Workload({events,range,roles,people,names,cadence,metric,thresho
   const rows=useMemo(()=>aggregateWorkload(events,displayed,roles,metric,people)
     .sort((a,b)=>(names.get(a.person)||'').localeCompare(names.get(b.person)||'')||a.person-b.person),
     [events,displayed,roles,metric,people,names])
+  const monthlyCounts=useMemo(()=>{
+    const visibleMonths=workloadBuckets({
+      start:periodFor(displayed[0].start,'month').start,
+      end:periodFor(displayed[displayed.length-1].end,'month').end,
+    },'month')
+    const counts=aggregateWorkload(events,visibleMonths,roles,metric,people)
+    return {visibleMonths,byPerson:new Map(counts.map(row=>[row.person,row.cells]))}
+  },[events,displayed,roles,metric,people])
   const width=250+displayed.length*106
   const columns={gridTemplateColumns:'250px repeat('+displayed.length+',minmax(106px,1fr))'}
   const label=(bucket:Period)=>cadence==='month'?monthLabel(bucket.start):shortDate(bucket.start)+' – '+shortDate(bucket.end)
@@ -41,10 +49,13 @@ export function Workload({events,range,roles,people,names,cadence,metric,thresho
         const count=records?.length||0
         if(!records)return <span key={bucket.start} className="workload-empty" aria-label="No reviews">—</span>
         const detail=personName(row)+' · '+label(bucket)
-        const high=count>=threshold
-        return <button key={bucket.start} type="button" className={'workload-cell'+(high?' high':'')} data-load={count>=threshold*2?'peak':count>1&&!high?'medium':undefined}
-          aria-label={detail+' · '+count+' '+metric+(high?' · high concentration':'')}
-          title={detail+' · '+count+(high?' · high concentration':'')}
+        const cells=monthlyCounts.byPerson.get(row.person)
+        const monthCount=Math.max(0,...monthlyCounts.visibleMonths.map((month,index)=>
+          intersects(bucket,month)?cells?.get(index)?.length||0:0))
+        const high=monthCount>=threshold
+        return <button key={bucket.start} type="button" className={'workload-cell'+(high?' high':'')} data-load={monthCount>=threshold*2?'peak':count>1&&!high?'medium':undefined}
+          aria-label={detail+' · '+count+' '+metric+(high?' · high monthly concentration':'')}
+          title={detail+' · '+count+(high?' · high monthly concentration':'')}
           onClick={()=>onSelect(detail,records)}>{count}{high&&<span aria-hidden="true"> ▲</span>}</button>
       })}
     </div>}/>}

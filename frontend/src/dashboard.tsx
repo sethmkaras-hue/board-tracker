@@ -77,7 +77,7 @@ export function Dashboard() {
         <BarChart title="Review state distribution" items={charts.reviews} filter="review_state" state activeOnly={activeOnly}/>
         <BarChart title="Boards by maturity" items={charts.maturity} filter="maturity" activeOnly={activeOnly}/>
         <BarChart title="Boards by complexity" items={charts.complexity} filter="complexity" activeOnly={activeOnly}/>
-        <BarChart title="Verification states" items={charts.verification} filter="verification" state activeOnly={activeOnly}/>
+        <BarChart title="Bring-Up Plan states" items={charts.verification} filter="verification" state activeOnly={activeOnly}/>
         <BarChart title="Boards by program" items={charts.programs} filter="program_ids" activeOnly={activeOnly}/>
       </div>}
       <Recent boards={data.recent}/>

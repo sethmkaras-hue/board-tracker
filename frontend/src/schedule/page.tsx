@@ -1,12 +1,15 @@
+import { DateInput } from '../date-input'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Maximize2, Minimize2, Printer, Trash2 } from 'lucide-react'
 import { api, browserTimezone, useData } from '../api'
 import { Button } from '../components/ui/button'
 import { Dropdown } from '../dropdown'
-import { reviews, stateColors, states } from '../fields'
+import { reviews, stateColors, states, reviewName } from '../fields'
 import { Modal } from '../forms'
 import { reviewDateLabel } from '../review-fields'
+import { StartBadge } from '../review-fields'
+import { ScheduleNavigator } from './navigator'
 import { ReviewStatus } from '../review-status'
 import { Empty, Failure, Loading, PageHeading, useTracker } from '../shared'
 import { filterKeys, PersonFilter, ScheduleFilters, type Change } from './filters'
@@ -54,29 +57,38 @@ export function EngineeringSchedule() {
   }
   query.set('tz',browserTimezone())
   query.sort()
-  const {data,error:loadError}=useData<ScheduleData>('/schedule?'+query)
+  const {data,error:loadError,reload:reloadSchedule}=useData<ScheduleData>('/schedule?'+query)
   const boards=data?.boards
   const events=useMemo(()=>allReviews(boards||[]),[boards])
   const today=day(data?.today||localCalendarDate())
-  const grouping=groupings.find(value=>value===params.get('group'))||'none'
+  const grouping=groupings.find(value=>value===params.get('group'))||'program'
   const zoom=zooms.find(value=>value===params.get('zoom'))||'month'
   const mode=params.get('mode')==='workload'?'workload':'timeline'
   const names=useMemo(()=>new Map(people.map(person=>[person.id,person.display_name])),[people])
   const directory=useMemo(()=>people.map(person=>({value:person.id,label:person.display_name+' · '+person.username})),[people])
-  const grouped=useMemo(()=>groupBoards(boards||[],grouping,names),[boards,grouping,names])
+  const scheduledBoards=useMemo(()=>(boards||[]).flatMap(board=>{
+    const reviews=board.reviews.filter(review=>!!review.date)
+    return reviews.length?[{...board,reviews}]:[]
+  }),[boards])
+  const grouped=useMemo(()=>groupBoards(scheduledBoards,grouping,names),[scheduledBoards,grouping,names])
   const counts=useMemo(()=>summaries(boards||[],events,today),[boards,events,today])
   const unscheduled=useMemo(()=>events.filter(({review})=>!review.date),[events])
   const missingBoards=useMemo(()=>(boards||[]).filter(board=>board.reviews.some(review=>!review.date)||!board.reviews.length),[boards])
-  const parsedThreshold=Number(params.get('threshold')||4)
-  const threshold=Number.isInteger(parsedThreshold)?Math.min(100,Math.max(2,parsedThreshold)):4
+  const parsedThreshold=Number(params.get('threshold')||2)
+  const threshold=Number.isInteger(parsedThreshold)?Math.min(100,Math.max(2,parsedThreshold)):2
   const anchor=safeAnchor(params.get('anchor'),today)
   const period=periodFor(anchor,zoom)
   const fitted=useMemo(()=>fitReviews(events,today),[events,today])
   const customStart=safeAnchor(params.get('schedule_from'),period.start)
   const customEnd=safeAnchor(params.get('schedule_to'),period.end)
+  const viewportStart=safeAnchor(params.get('viewport_from'),period.start)
+  const viewportEnd=safeAnchor(params.get('viewport_to'),period.end)
   const range=useMemo<Period>(()=>params.has('fit')?fitted:
+    params.has('viewport_from')&&viewportStart<=viewportEnd?{start:viewportStart,end:viewportEnd}:
     params.get('range')==='custom'&&customEnd>=customStart?{start:customStart,end:customEnd}:period,
-    [params,fitted,customStart,customEnd,period.start,period.end])
+    [params,fitted,customStart,customEnd,viewportStart,viewportEnd,period.start,period.end])
+  const concernsSection=useRef<HTMLDetailsElement>(null)
+  const updatingReview=useRef(false)
   const concerns=useMemo(()=>planningConcerns(events,names,threshold,range),[events,names,threshold,range])
   const selectedRoles=useMemo<Role[]>(()=>params.has('role')?roles.filter(role=>params.getAll('role').includes(role)):[...roles],[params])
   const chosenPeople=useMemo(()=>params.getAll('person').map(Number),[params])
@@ -94,7 +106,8 @@ export function EngineeringSchedule() {
     document.addEventListener('keydown',handler)
     return ()=>document.removeEventListener('keydown',handler)
   },[fullscreen])
-  useEffect(()=>{setUnscheduledPage(0);setConcernsPage(0)},[data])
+  useEffect(()=>{setUnscheduledPage(0)},[data])
+  useEffect(()=>{setConcernsPage(0)},[concerns])
 
   const change:Change=(key,values)=>setParams(previous=>{
     const next=new URLSearchParams(previous)
@@ -114,11 +127,51 @@ export function EngineeringSchedule() {
       }
       next.delete('fit')
       next.delete('range')
+      next.delete('viewport_from')
+      next.delete('viewport_to')
       return next
     },{replace:true})
   }
 
+  function changeViewport(window:Period){
+    setParams(previous=>{
+      const next=new URLSearchParams(previous)
+      next.delete('fit')
+      next.set('viewport_from',iso(window.start))
+      next.set('viewport_to',iso(window.end))
+      return next
+    },{replace:true})
+  }
+
+  async function shiftReview({board,review}:ScheduledReview,days:number){
+    if(!review.date||updatingReview.current)return
+    const meeting=day(review.date)+days
+    const start=review.review_start_date?day(review.review_start_date)+days:null
+    if(meeting<day('0001-01-01')||meeting>day('9999-12-31')||start!==null&&start<day('0001-01-01')){
+      toast('The move is outside the supported date range.')
+      return
+    }
+    const date=iso(meeting)
+    if(!window.confirm('Move '+reviewName(review.kind)+' on '+board.identifier+' to '+reviewDateLabel(date)+'?'))return
+    updatingReview.current=true
+    try{
+      await api('/boards/'+board.id+'/reviews/'+encodeURIComponent(review.kind),'PUT',{
+        changes:{date,review_start_date:start===null?null:iso(start)},
+        expected:{date:review.date,review_start_date:review.review_start_date},
+        overwrite:false,
+      })
+      reloadSchedule()
+      toast('Review schedule updated')
+    }catch(error){toast('Review dates unchanged. '+(error as Error).message)}
+    finally{updatingReview.current=false}
+  }
+
   function movePeriod(direction:-1|1) {
+    if(params.has('viewport_from')&&!params.has('fit')){
+      const offset=direction*(range.end-range.start+1)
+      changeViewport({start:range.start+offset,end:range.end+offset})
+      return
+    }
     if(params.get('range')!=='custom'||params.has('fit')){
       changePeriod(direction<0?period.start-1:period.end+1)
       return
@@ -167,7 +220,7 @@ export function EngineeringSchedule() {
   function name(id:number|null) {return id===null?'—':names.get(id)||'User '+id}
   function descriptions({board,review}:ScheduledReview) {
     const late=isOverdue(review,today)?review.state==='Working Action Items'?'Meeting passed · action items in progress':'Overdue':''
-    return [board.identifier,board.board_name,review.kind,review.state,late,
+    return [board.identifier,board.board_name,reviewName(review.kind),review.state,late,
       'Start '+dates(review.effective_review_start_date)+(review.date?(review.review_start_date?' (manual)':' (automatic)'):''),
       'Meeting '+dates(review.date),'Programs '+(board.programs.map(program=>program.name).join(', ')||'Unassigned'),
       'Board type '+(board.board_types.join(', ')||'—'),'Board RIs '+(board.board_ri_ids.map(name).join(', ')||'—'),
@@ -211,7 +264,7 @@ export function EngineeringSchedule() {
   const hasBars=useMemo(()=>events.some(({review})=>review.date&&day(review.date)>=range.start&&
     day(review.effective_review_start_date||review.date)<=range.end),[events,range])
   return <div className="engineering-schedule">
-    <PageHeading title="Engineering Schedule" description="Plan review schedules and coordinate personnel across circuit boards."/>
+    <PageHeading title="Review Schedule" description="Plan review schedules and coordinate personnel across circuit boards."/>
     <section className="panel schedule-main" aria-label="Schedule workspace">
       <p className="schedule-print-range">Displayed period {iso(range.start)} through {iso(range.end)}</p>
       <div className="toolbar schedule-toolbar">
@@ -246,7 +299,7 @@ export function EngineeringSchedule() {
           <Button variant="outline" aria-label="Next period" onClick={()=>movePeriod(1)}><ChevronRight size={16}/></Button>
           <Button variant="outline" onClick={()=>changePeriod(today,true)}><CalendarDays size={15}/> Today</Button>
           <label className="schedule-inline">Zoom<select value={zoom} onChange={event=>setParams(previous=>{
-            const next=new URLSearchParams(previous);next.set('zoom',event.target.value);next.delete('fit');next.delete('range');return next
+            const next=new URLSearchParams(previous);next.set('zoom',event.target.value);next.delete('fit');next.delete('range');next.delete('viewport_from');next.delete('viewport_to');return next
           },{replace:true})}>{zooms.map(item=><option key={item} value={item}>{cap(item)}</option>)}</select></label>
           <Dropdown label="Custom date range" closeOnAction={false}>
             <form key={range.start+':'+range.end} className="schedule-custom-range" onSubmit={event=>{
@@ -256,13 +309,13 @@ export function EngineeringSchedule() {
               const to=String(values.get('to'))
               if(to<from){toast('Through date must be on or after the start date');return}
               setParams(previous=>{
-                const next=new URLSearchParams(previous);next.delete('fit');next.set('range','custom')
+                const next=new URLSearchParams(previous);next.delete('fit');next.delete('viewport_from');next.delete('viewport_to');next.set('range','custom')
                 next.set('schedule_from',from);next.set('schedule_to',to);next.set('anchor',from);return next
               },{replace:true})
               event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
             }}>
-              <label>From<input name="from" type="date" required defaultValue={iso(range.start)}/></label>
-              <label>Through<input name="to" type="date" required defaultValue={iso(range.end)}/></label>
+              <label>From<DateInput name="from" required defaultValue={iso(range.start)}/></label>
+              <label>Through<DateInput name="to" required defaultValue={iso(range.end)}/></label>
               <Button type="submit" variant="outline">Apply date range</Button>
             </form>
           </Dropdown>
@@ -280,9 +333,9 @@ export function EngineeringSchedule() {
               <Button variant="ghost" onClick={()=>controlGroups(false)}>Expand All</Button>
               <Button variant="ghost" onClick={()=>controlGroups(true)}>Collapse All</Button>
             </>}
-            {!!boards&&<small>{boards.length} unique boards{grouping!=='none'?' · '+appearanceCount+' grouped appearances':''}</small>}
+            {!!boards&&<small>{boards.length} unique boards{grouping!=='none'?' · '+appearanceCount+' scheduled group appearances':''}</small>}
           </>:<>
-            <label className="schedule-inline">Interval<select value={params.get('cadence')==='month'?'month':'week'}
+            <label className="schedule-inline">Interval<select value={params.get('cadence')==='week'?'week':'month'}
               onChange={event=>change('cadence',[event.target.value])}><option value="week">Weekly</option><option value="month">Monthly</option></select></label>
             <label className="schedule-inline">Count<select value={params.get('work')==='meetings'?'meetings':'preparation'}
               onChange={event=>change('work',[event.target.value])}><option value="preparation">Preparation periods</option><option value="meetings">Review meetings</option></select></label>
@@ -296,30 +349,34 @@ export function EngineeringSchedule() {
                   }}/>{roleLabels[role]}</label>)}</fieldset>
               </div>
             </Dropdown>
-            <label className="schedule-inline">High activity at<input type="number" min="2" max="100" value={threshold}
+            <label className="schedule-inline">Reviews per month for high activity<input type="number" min="2" max="100" value={threshold}
               onChange={event=>{if(event.target.validity.valid&&event.target.value)change('threshold',[event.target.value])}}/></label>
             <small>{selectedRoles.length} responsibilities{chosenPeople.length?' · '+chosenPeople.length+' people selected':''}</small>
           </>}
+          <Button variant="ghost" onClick={()=>{
+            if(concernsSection.current){concernsSection.current.open=true;concernsSection.current.scrollIntoView({block:'start'})}
+          }}>Potential Planning Concerns ({concerns.length})</Button>
           <small className="schedule-range-label">{shortDate(range.start)} – {shortDate(range.end)} · {iso(range.end).slice(0,4)}</small>
         </div>
         {mode==='timeline'&&showSchedule&&!hasBars&&<p className="schedule-note">No review bars in this period. Change the dates or fit all filtered reviews.</p>}
         {mode==='workload'&&<p className="schedule-note">Counts show review activity. They do not estimate labor, utilization, or confirmed meeting conflicts.</p>}
         {showSchedule?(mode==='timeline'?
           <ScheduleTimeline groups={grouped} grouped={grouping!=='none'} isCollapsed={isCollapsed} toggle={toggleGroup}
-            range={range} zoom={zoom} today={today} fit={params.has('fit')} onReview={event=>selectDetails({kind:'review',event})} description={descriptions}/>:
+            range={range} zoom={zoom} today={today} fit={params.has('fit')} onReview={event=>selectDetails({kind:'review',event})} description={descriptions} onShift={(event,days)=>void shiftReview(event,days)}/>:
           <Workload events={events} range={range} roles={selectedRoles} people={chosenPeople} names={names}
-            cadence={params.get('cadence')==='month'?'month':'week'} metric={params.get('work')==='meetings'?'meetings':'preparation'}
+            cadence={params.get('cadence')==='week'?'week':'month'} metric={params.get('work')==='meetings'?'meetings':'preparation'}
             threshold={threshold} onSelect={(title,events)=>selectDetails({kind:'cell',title,events})}/>)
           :data&&<Empty>No boards match the selected filters.</Empty>}
+        {mode==='timeline'&&showSchedule&&<ScheduleNavigator events={events} range={range} onChange={changeViewport}/>}
         {mode==='timeline'&&showSchedule&&<ul className="schedule-legend" aria-label="Timeline legend">
           {states.map(state=><li key={state}><i style={{background:stateColors[state]}}/>{state}</li>)}
           <li>▬ Preparation</li><li>● Meeting</li><li>┄ Manual start</li><li>! Overdue</li><li>• Meeting passed, action items open</li>
         </ul>}
       </section>
-      {data&&<details className="schedule-disclosure">
-        <summary>Potential planning concerns <span>{concerns.length} concentrations · {counts.overdue} overdue · {missingBoards.length} boards missing dates</span></summary>
-        <p className="schedule-note">Same-day meetings are potential conflicts. The schedule contains dates without meeting times. Concentrations use the displayed period and exclude completed reviews. Overdue and missing-date totals use all filtered reviews.</p>
-        {concerns.length?<><div className="table-scroll"><table><thead><tr><th>Concern</th><th>Applies to</th><th>Date / week of</th><th>Count</th></tr></thead>
+      {data&&<details className="schedule-disclosure" ref={concernsSection} open>
+        <summary>Potential Planning Concerns <span>{concerns.length} concentrations · {counts.overdue} overdue · {missingBoards.length} boards missing dates</span></summary>
+        <p className="schedule-note">Same-day meetings are potential conflicts. The schedule contains dates without meeting times. Monthly concentrations count meetings across each calendar month touched by the displayed period. Completed reviews are excluded. Overdue and missing-date totals use all filtered reviews.</p>
+        {concerns.length?<><div className="table-scroll"><table><thead><tr><th>Concern</th><th>Applies to</th><th>Date / month of</th><th>Count</th></tr></thead>
           <tbody>{concerns.slice(concernsPage*20,concernsPage*20+20).map((item,index)=><tr key={index}>
             <td>{item.kind}</td><td>{item.label}</td><td>{item.date===undefined?'—':reviewDateLabel(iso(item.date))}</td><td>{item.count}</td>
           </tr>)}</tbody></table></div><Paging page={concernsPage} size={20} total={concerns.length} onChange={setConcernsPage}/></>:<Empty>No concentrations match the selected scope.</Empty>}
@@ -330,7 +387,7 @@ export function EngineeringSchedule() {
           <tbody>{unscheduled.slice(unscheduledPage*25,unscheduledPage*25+25).map(event=><tr key={event.review.id}>
             <td><Link to={reviewPath(event)}>{event.board.identifier}</Link></td><td>{event.board.board_name||'—'}</td>
             <td>{event.board.programs.map(program=>program.name).join(', ')||'Unassigned'}</td>
-            <td>{event.review.kind}</td><td><ReviewStatus state={event.review.state}/></td>
+            <td>{reviewName(event.review.kind)}</td><td><ReviewStatus state={event.review.state}/></td>
             <td>{[...new Set([...event.board.board_ri_ids,event.board.schematic_ri_id,event.board.layout_ri_id,
               ...event.review.assignments.map(item=>item.reviewer_id)].filter((id):id is number=>id!==null))].map(name).join(', ')||'Unassigned'}</td>
           </tr>)}</tbody></table></div><Paging page={unscheduledPage} size={25} total={unscheduled.length} onChange={setUnscheduledPage}/></>
@@ -346,14 +403,14 @@ export function EngineeringSchedule() {
         <div className="form-actions"><Button type="submit">Save planning view</Button></div>
       </form>
     </Modal>}
-    {selection&&<Modal title={selection.kind==='review'?selection.event.review.kind:selection.title} onClose={closeDetails}>
+    {selection&&<Modal title={selection.kind==='review'?reviewName(selection.event.review.kind):selection.title} onClose={closeDetails}>
       {selection.kind==='review'?(()=>{
         const {board,review}=selection.event
         const values=[
           ['Board name',board.board_name||'—'],['Programs',board.programs.map(program=>program.name).join(', ')||'Unassigned'],
           ['Board type',board.board_types.join(', ')||'—'],
           ['Status',<ReviewStatus state={review.state}/>],['Review start',dates(review.effective_review_start_date)],
-          ['Review meeting',dates(review.date)],['Start date mode',review.review_start_date?'Manual':review.date?'Automatic':'Unscheduled'],
+          ['Review meeting',dates(review.date)],['Start date mode',review.date?<StartBadge manual={!!review.review_start_date}/>: 'Unscheduled'],
           ['Board RIs',board.board_ri_ids.map(name).join(', ')||'—'],['Schematic RI',name(board.schematic_ri_id)],
           ['Layout RI',name(board.layout_ri_id)],['Assigned reviewers',review.assignments.map(item=>item.reviewer_name).join(', ')||'Unassigned'],
         ] as const
@@ -363,7 +420,7 @@ export function EngineeringSchedule() {
       })():<>
         <ul className="board-list schedule-cell-list">{selection.events.slice(selectionPage*20,selectionPage*20+20).map(event=><li key={event.review.id}>
           <Link to={reviewPath(event)}>{event.board.identifier} · {abbreviations[reviews.indexOf(event.review.kind)]||event.review.kind}</Link>
-          <span>{event.board.board_name}</span><span>{event.review.kind} · {dates(event.review.date)}</span><ReviewStatus state={event.review.state}/>
+          <span>{event.board.board_name}</span><span>{reviewName(event.review.kind)} · {dates(event.review.date)}</span><ReviewStatus state={event.review.state}/>
         </li>)}</ul>
         <Paging page={selectionPage} size={20} total={selection.events.length} onChange={setSelectionPage}/>
       </>}

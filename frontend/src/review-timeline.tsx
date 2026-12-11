@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { type Board, type Review } from './api'
-import { reviews as reviewKinds, stateColors, states } from './fields'
+import { reviews as reviewKinds, stateColors, states, reviewName } from './fields'
 import { allocationCounts, reviewDateLabel } from './review-fields'
 
 function calendarMonth(date: Date, offset: number) {
@@ -92,7 +92,7 @@ export function ReviewTimeline({reviews,boards,boardName}:TimelineProps) {
     const assignments=review.assignments
     const allocation=allocationCounts(assignments)
     const reviewers=assignments.length?assignments.map(item=>item.reviewer_name+' · '+item.allocation_status).join(', '):'No reviewers assigned'
-    const label=[identifier,review.kind,'Start '+startDate+' ('+mode+')','Meeting '+date,review.state,allocation,reviewers,boardName].filter(Boolean).join(' · ')
+    const label=[identifier,reviewName(review.kind),'Start '+startDate+' ('+mode+')','Meeting '+date,review.state,allocation,reviewers,boardName].filter(Boolean).join(' · ')
     return <div key={review.id}>
       <span className={'review-window'+(review.review_start_date?' manual':'')} aria-hidden="true" title={label}
         style={{left:start+'%',width:(left-start)+'%',top:identifier?lane*28+17:undefined,backgroundColor:stateColors[review.state]}}/>
@@ -103,7 +103,7 @@ export function ReviewTimeline({reviews,boards,boardName}:TimelineProps) {
         </span>:<>
           <span className="review-dot review-meeting" style={{background:stateColors[review.state]}}/>
           <span className="review-milestone-label" aria-label={label} tabIndex={0}>
-            <strong>{review.kind}</strong><small>{date} · {review.state}</small>
+            <strong>{reviewName(review.kind)}</strong><small>{date} · {review.state}</small>
             <span className="review-tooltip" aria-hidden="true">{label}</span>
           </span>
         </>}

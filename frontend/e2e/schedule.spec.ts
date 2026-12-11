@@ -3,8 +3,8 @@ import { expectNoPageOverflow } from './review/layout'
 
 test('plan engineering reviews, switch views, save a configuration and export',async ({page})=>{
   test.skip(process.env.UI_REVIEW_PROFILE!=='small','Use the isolated small profile.')
-  await signIn(page,'/schedule?anchor=2027-06-15')
-  await expect(page.getByRole('heading',{name:'Engineering Schedule'})).toBeVisible()
+  await signIn(page,'/schedule?anchor=2027-06-15&group=none')
+  await expect(page.getByRole('heading',{name:'Review Schedule'})).toBeVisible()
   const timeline=page.getByRole('region',{name:'Engineering review timeline'})
   await expect(timeline).toBeVisible()
   const scope=await (await page.request.get('/api/schedule')).json()
@@ -22,7 +22,7 @@ test('plan engineering reviews, switch views, save a configuration and export',a
   await fit.click()
 
   await page.getByLabel('Group by').selectOption('program')
-  await expect(page.getByText(new RegExp(unique+' unique boards · \\d+ grouped appearances'))).toBeVisible()
+  await expect(page.getByText(new RegExp(unique+' unique boards · \\d+ scheduled group appearances'))).toBeVisible()
   await page.getByRole('button',{name:'Collapse All'}).click()
   await expect(timeline.getByRole('link',{name:'SRC10000'})).toHaveCount(0)
   await page.getByRole('button',{name:'Expand All'}).click()
@@ -64,11 +64,53 @@ test('plan engineering reviews, switch views, save a configuration and export',a
   await page.getByRole('button',{name:'Export',exact:false}).click()
   const downloading=page.waitForEvent('download')
   await page.getByRole('link',{name:'CSV (.csv)'}).click()
-  expect((await downloading).suggestedFilename()).toBe('engineering-schedule.csv')
+  expect((await downloading).suggestedFilename()).toBe('review-schedule.csv')
   await page.getByRole('button',{name:'Timeline',exact:true}).click()
   await timeline.getByRole('button',{name:/SRC10000.*Functional Overview Review/}).first().click()
   const reviewLink=page.getByRole('link',{name:'Open review on SRC10000'})
   const target=(await reviewLink.getAttribute('href'))!.split('#')[1]
   await reviewLink.click()
   await expect(page.locator('#'+target)).toBeFocused()
+})
+
+test('dragging a review saves once and restores its position on failure',async ({page})=>{
+  test.skip(process.env.UI_REVIEW_PROFILE!=='small','Use the isolated small profile.')
+  await signIn(page,'/schedule?anchor=2027-06-15&group=none')
+  const timeline=page.getByRole('region',{name:'Engineering review timeline'})
+  const review=timeline.getByRole('button',{name:/SRC10000.*Functional Overview Review/})
+  await expect(review).toBeVisible()
+  const before=await review.boundingBox()
+  expect(before).not.toBeNull()
+  let calls=0
+  const route='**/api/boards/*/reviews/*'
+  const reject=async (route:import('@playwright/test').Route)=>{
+    calls++
+    await route.fulfill({status:409,json:{detail:'Another user changed the review dates'}})
+  }
+  async function move(){
+    const box=(await review.boundingBox())!
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width/2+65,box.y+box.height/2,{steps:5})
+    page.once('dialog',dialog=>dialog.accept())
+    await page.mouse.up()
+  }
+  await page.route(route,reject)
+  await move()
+  await expect(page.getByText(/Review dates unchanged/)).toBeVisible()
+  expect(calls).toBe(1)
+  expect((await review.boundingBox())?.x).toBe(before?.x)
+  await page.unroute(route,reject)
+  await move()
+  await expect(page.getByText('Review schedule updated')).toBeVisible()
+  await expect.poll(async()=>Math.round((await review.boundingBox())?.x||0)).toBeGreaterThan(Math.round(before!.x))
+  const navigator=page.getByRole('region',{name:'Schedule navigator'})
+  await expect(navigator).toBeVisible()
+  const start=navigator.getByRole('slider',{name:'Zoom start'})
+  const beforePan=await start.inputValue()
+  await navigator.getByRole('button',{name:'Pan later'}).click()
+  await expect.poll(async()=>Number(await start.inputValue())).toBeGreaterThan(Number(beforePan))
+  const afterPan=await start.inputValue()
+  await start.press('ArrowRight')
+  await expect(start).toHaveValue(String(Number(afterPan)+1))
 })
